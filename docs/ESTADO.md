@@ -7,13 +7,13 @@ Estado vivo del proyecto: un solo documento, se actualiza al cerrar cada tarea. 
 ## Producción hoy (revisado 2026-12-09)
 
 ### Cambios del 09/12 en la base (T-20261209-0956, OK del CEO)
-- **Cartera movida:** las 75 propiedades de Ramirez Loy (`ramirezloy.com.ar`, todas disponibles, 75 con enlace y portada) pasaron de «Kore Inmobiliaria» a «Ramirez Loy Propiedades», junto con su hoja (`property_sync_configs`) y sus 2 publicaciones en borrador. En Kore quedan **44** pausadas: 43 de Juri y una cochera sin enlace (id 10, misma numeración que Juri). Kore ya no tiene hoja. Sin duplicados. Respaldo previo: `%TEMP%\pibe-pc-cowin-respaldo\2026-12-09-respaldo-cartera-kore.json`.
+- **Cartera movida:** las 75 propiedades de Ramirez Loy (`ramirezloy.com.ar`, todas disponibles, 75 con enlace y portada) pasaron de «Kore Inmobiliaria» a «Ramirez Loy Propiedades», junto con su hoja (`property_sync_configs`) y sus 2 publicaciones en borrador. En Kore quedan **44** pausadas: 43 de Juri y una cochera sin enlace (id 10, misma numeración que Juri). Kore ya no tiene hoja. Sin duplicados. Respaldo previo: `C:\Users\BENJA\AppData\Local\Temp\pibe-pc-cowin-respaldo\2026-12-09-respaldo-cartera-kore.json` (las 119 propiedades, publicaciones, hoja y configuración de los agentes, incluida la fila de WhatsApp en `auto`, que no quedó como versión).
 - **WhatsApp de Kore en Borrador** (sigue prendido; el prompt viejo no se tocó, A-06 sigue pendiente). Quedó la versión 1 en `agent_config_versions`.
 - Instagram sigue **apagado** en Kore y en Ramirez Loy. Ramirez Loy no es miembro de ninguna red.
 - **La 0026 NO se aplicó y no se desplegó:** la app entra como `crm_app` (sin DDL) y el `SUPABASE_ACCESS_TOKEN` de la bóveda da 401. Además, en las sesiones de la oficina no se puede hacer push ni commit en `main`.
 - **Orden para desplegar:**
   1. Correr `drizzle/manual_apply_0026.sql` en el SQL Editor de Supabase, con el rol dueño.
-  2. Push de la rama y merge del PR #5 a `main`; es un avance directo desde `03112ab`.
+  2. Subir el commit a la rama del PR #5 con `git push origin oficina/cowin-despliegue:feat/operacion-campanas-seguimientos` (avance directo desde `a1ffdea`). Recién ahí mergear el PR #5 a `main`, que también es un avance directo desde `03112ab`. Si se mergea el PR sin ese push, no entran la pestaña Red, la búsqueda en la red ni el arreglo de Configuración.
   3. Dokploy (app «Cowin», `autoDeploy` con push a `main`) despliega solo, así que **el merge ya es el despliegue**. No mergear antes del paso 1.
   4. Para volver atrás: redeploy de `03112ab` (despliegue `BA9dngXH0sqhhlSrfr-TQ`).
 - `typecheck`, `lint` y `build` limpios el 09/12.
