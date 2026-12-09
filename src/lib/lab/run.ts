@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, lt } from "drizzle-orm";
 import { getDb, getRootDb, runInSandbox } from "@/db";
-import { channelAccounts, contacts, conversations, labFindings, labRuns, labTurns, messages, organizations } from "@/db/schema";
+import { channelAccounts, contacts, conversations, labFindings, labRuns, labTurns, messages, organizations, type Channel } from "@/db/schema";
 import { resolveAgentConfig } from "@/lib/agent/config";
 import { reportIncident } from "@/lib/incidents/report";
 import { safeError } from "@/lib/safe-error";
@@ -33,9 +33,17 @@ type TurnRecord = {
 
 const CRITICAL_VIOLATIONS = new Set(["monto_inventado", "superficie_inventada", "plazo_inventado", "compromiso", "medio_inexistente"]);
 
+// Canal que se simula. Va en el snapshot de la corrida (no hay columna): así se prueba el agente de Instagram
+// con SU prompt y SUS herramientas, no siempre el de WhatsApp.
+export const LAB_CHANNELS = ["whatsapp", "instagram", "facebook"] as const satisfies readonly Channel[];
+export function labChannel(value: unknown): Channel {
+  return (LAB_CHANNELS as readonly string[]).includes(String(value)) ? (value as Channel) : "whatsapp";
+}
+const CHANNEL_LABEL: Record<Channel, string> = { whatsapp: "WhatsApp", instagram: "Instagram", facebook: "Messenger" };
+
 export type StartResult = { ok: true; runId: string } | { ok: false; error: string };
 
-export async function createLabRun(input: { organizationId: string; userId: string; scenarioKeys?: string[] }): Promise<StartResult> {
+export async function createLabRun(input: { organizationId: string; userId: string; scenarioKeys?: string[]; channel?: Channel }): Promise<StartResult> {
   const keys = (input.scenarioKeys?.length ? input.scenarioKeys : SCENARIO_KEYS).filter((k) => SCENARIO_KEYS.includes(k)).slice(0, MAX_SCENARIOS_PER_RUN);
   if (keys.length === 0) return { ok: false, error: "Elige al menos un escenario." };
   if (!process.env.OPENROUTER_API_KEY) return { ok: false, error: "Falta OPENROUTER_API_KEY en el servidor." };
@@ -62,7 +70,7 @@ export async function createLabRun(input: { organizationId: string; userId: stri
 
   const [run] = await db
     .insert(labRuns)
-    .values({ organizationId: input.organizationId, createdBy: input.userId, scenarioKeys: keys })
+    .values({ organizationId: input.organizationId, createdBy: input.userId, scenarioKeys: keys, snapshot: { channel: labChannel(input.channel) } })
     .returning({ id: labRuns.id });
   return { ok: true, runId: run.id };
 }
@@ -120,7 +128,7 @@ function evaluateTurn(
   return out;
 }
 
-async function runScenario(orgId: string, scenario: LabScenario): Promise<{ turns: TurnRecord[]; findings: Finding[] }> {
+async function runScenario(orgId: string, scenario: LabScenario, channel: Channel): Promise<{ turns: TurnRecord[]; findings: Finding[] }> {
   const [{ composeReply }, { resolvePolicy }, { loadOfferableCatalog }] = await Promise.all([
     import("@/lib/agent/triage/compose"),
     import("@/lib/agent/triage/run"),
@@ -132,7 +140,7 @@ async function runScenario(orgId: string, scenario: LabScenario): Promise<{ turn
     const [contact] = await db.insert(contacts).values({ organizationId: orgId, name: `Laboratorio ${scenario.key}` }).returning();
     const [account] = await db
       .insert(channelAccounts)
-      .values({ organizationId: orgId, provider: "zernio", channel: "whatsapp", externalId: `lab-${randomUUID()}` })
+      .values({ organizationId: orgId, provider: "zernio", channel, externalId: `lab-${randomUUID()}` })
       .returning();
     const [conv] = await db
       .insert(conversations)
@@ -140,16 +148,17 @@ async function runScenario(orgId: string, scenario: LabScenario): Promise<{ turn
         organizationId: orgId,
         accountId: account.id,
         contactId: contact.id,
-        channel: "whatsapp",
+        channel,
         provider: "zernio",
         externalId: `lab-${randomUUID()}`,
         lastInboundAt: new Date(),
+        metadata: scenario.attribution ? { attribution: scenario.attribution } : {},
       })
       .returning();
 
-    const config = await resolveAgentConfig(orgId, "whatsapp");
-    const policy = await resolvePolicy(orgId, "whatsapp");
-    const catalog = await loadOfferableCatalog(orgId);
+    const config = await resolveAgentConfig(orgId, channel);
+    const policy = await resolvePolicy(orgId, channel);
+    const catalog = await loadOfferableCatalog(orgId, { network: config.tools.includes("buscar_en_red") });
     const turns: TurnRecord[] = [];
     const findings: Finding[] = [];
     let t = Date.now() - scenario.turns.length * 60_000;
@@ -158,7 +167,7 @@ async function runScenario(orgId: string, scenario: LabScenario): Promise<{ turn
       await db.insert(messages).values({
         organizationId: orgId,
         conversationId: conv.id,
-        channel: "whatsapp",
+        channel,
         provider: "zernio",
         direction: "inbound",
         type: "text",
@@ -169,7 +178,7 @@ async function runScenario(orgId: string, scenario: LabScenario): Promise<{ turn
       const r = await composeReply({
         organizationId: orgId,
         conversationId: conv.id,
-        channel: "whatsapp",
+        channel,
         contactId: contact.id,
         text: turn.client,
         config,
@@ -183,7 +192,8 @@ async function runScenario(orgId: string, scenario: LabScenario): Promise<{ turn
       if (r.notifyTeam) simulated.push("Avisar al equipo (campanita)");
       if (r.visitRequest) simulated.push("Crear una visita «solicitada»");
       if (r.disposition === "derivar") simulated.push("Enviar acuse y pausar la IA del hilo");
-      if (r.disposition === "responder" && r.text) simulated.push("Enviar la respuesta por WhatsApp");
+      if (r.shownNetworkListingIds.length) simulated.push(`Mostrar ${r.shownNetworkListingIds.length} propiedad(es) de la red (no se registran en la oportunidad)`);
+      if (r.disposition === "responder" && r.text) simulated.push(`Enviar la respuesta por ${CHANNEL_LABEL[channel]}`);
 
       turns.push({
         scenarioKey: scenario.key,
@@ -194,7 +204,7 @@ async function runScenario(orgId: string, scenario: LabScenario): Promise<{ turn
         intent: r.classification?.intent ?? null,
         source: r.source,
         replyText: r.text,
-        shownPropertyIds: r.shownPropertyIds,
+        shownPropertyIds: [...r.shownPropertyIds, ...r.shownNetworkListingIds],
         violations: r.violations,
         simulatedActions: simulated,
       });
@@ -208,7 +218,7 @@ async function runScenario(orgId: string, scenario: LabScenario): Promise<{ turn
         await db.insert(messages).values({
           organizationId: orgId,
           conversationId: conv.id,
-          channel: "whatsapp",
+          channel,
           provider: "zernio",
           direction: "outbound",
           type: "text",
@@ -232,7 +242,8 @@ export async function executeLabRun(runId: string) {
   const orgId = run.organizationId;
 
   try {
-    const config = await resolveAgentConfig(orgId, "whatsapp");
+    const channel = labChannel(run.snapshot?.channel);
+    const config = await resolveAgentConfig(orgId, channel);
     const [org] = await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, orgId));
     await db
       .update(labRuns)
@@ -243,7 +254,7 @@ export async function executeLabRun(runId: string) {
         // Qué se probó, para poder reproducirlo: sin claves ni textos privados.
         snapshot: {
           organization: org?.name ?? null,
-          channel: "whatsapp",
+          channel,
           capturedAt: new Date().toISOString(),
           decisionModel: process.env.OPENROUTER_DECISION_MODEL ?? "default",
           agentEnabled: config.enabled,
@@ -259,7 +270,7 @@ export async function executeLabRun(runId: string) {
 
     for (const scenario of scenarios) {
       if (await isCancelled(runId)) return;
-      const { turns, findings } = await runScenario(orgId, scenario);
+      const { turns, findings } = await runScenario(orgId, scenario, channel);
       if (turns.length) await db.insert(labTurns).values(turns.map((x) => ({ ...x, organizationId: orgId, runId })));
       if (findings.length) await db.insert(labFindings).values(findings.map((f) => ({ ...f, organizationId: orgId, runId })));
       const blocking = findings.filter((f) => f.severity === "critico" || f.severity === "alto");

@@ -64,6 +64,8 @@ export function renderCard(p: CatalogProperty, channel: Channel): string {
 
   // Reservada: se ofrece, pero diciéndolo. Ocultarlo sería venderle algo que quizás no esté.
   if (p.status === "reservada") lines.push("⚠️ Reservada: consultá si sigue disponible");
+  // De la red: quién la comercializa va en la ficha, armado por código (auditoría H-03).
+  if (p.network) lines.push(`${p.network.networkName} · la comercializa ${p.network.ownerName}`);
 
   // Un enlace por medio que exista. La ficha completa primero; si no hay, lo que haya. Así lo que
   // el modelo dice que hay ("tiene_video") es exactamente lo que el cliente encuentra abajo.

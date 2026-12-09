@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { isUuid } from "@/lib/api";
 import { getSession } from "@/lib/auth";
-import { cancelLabRun, createLabRun } from "@/lib/lab/run";
+import { cancelLabRun, createLabRun, labChannel } from "@/lib/lab/run";
 import { rateLimit } from "@/lib/rate-limit";
 
 async function adminSession() {
@@ -19,7 +19,7 @@ export async function startLabRunAction(formData: FormData) {
   const session = await adminSession();
   if (!rateLimit(`lab-start:${session.user.id}`, 6, 3600_000).ok) redirect("/laboratorio?error=limite");
   const keys = formData.getAll("scenario").filter((k): k is string => typeof k === "string");
-  const res = await createLabRun({ organizationId: session.organizationId, userId: session.user.id, scenarioKeys: keys });
+  const res = await createLabRun({ organizationId: session.organizationId, userId: session.user.id, scenarioKeys: keys, channel: labChannel(formData.get("channel")) });
   if (!res.ok) redirect(`/laboratorio?error=${encodeURIComponent(res.error)}`);
   after(async () => {
     const { executeLabRun } = await import("@/lib/lab/run");

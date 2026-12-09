@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { AlertTriangle, Building2, Lock, LockOpen, Plus, RefreshCw, Search } from "lucide-react";
+import { AlertTriangle, Building2, Lock, LockOpen, Network, Plus, RefreshCw, Search, Settings } from "lucide-react";
 import { Card, EmptyState, PageHeader } from "@/components/ui/primitives";
-import { requireOrgId } from "@/lib/auth";
+import { getSession, requireOrgId } from "@/lib/auth";
 import { formatListDate } from "@/lib/format";
 import { countCatalog, getSyncConfig, listCatalog, listZones, type PropertyFilters } from "@/lib/properties/catalog";
+import { listNetworkOffers } from "@/lib/properties/queries";
 import { cn } from "@/lib/utils";
 import { PropertyCover } from "@/components/properties/property-cover";
 import { SheetCheck, SheetRequirements } from "@/components/properties/sheet-help";
@@ -73,8 +74,80 @@ function Chip({ href, active, children }: { href: string; active: boolean; child
 
 export default async function PropiedadesPage({ searchParams }: PageProps<"/propiedades">) {
   const orgId = await requireOrgId();
+  const isAdmin = (await getSession())?.role === "admin";
   const params = await searchParams;
   const filters = parse(params);
+
+  // Pestañas: la cartera propia (la hoja) y lo que otras inmobiliarias comparten en la red.
+  const vista = params.vista === "red" ? "red" : "cartera";
+  const tabs = (
+    <div className="mb-5 flex gap-1.5">
+      <Chip href="/propiedades" active={vista === "cartera"}>
+        Mi cartera
+      </Chip>
+      <Chip href="/propiedades?vista=red" active={vista === "red"}>
+        Red
+      </Chip>
+    </div>
+  );
+
+  if (vista === "red") {
+    // Solo lectura: lo publicado por OTRAS inmobiliarias de tus redes, con quién la comercializa (H-03).
+    const offers = await listNetworkOffers(orgId);
+    return (
+      <>
+        <PageHeader
+          title="Propiedades"
+          subtitle={`${offers.length} ${offers.length === 1 ? "propiedad" : "propiedades"} de otras inmobiliarias de tu red`}
+        />
+        {tabs}
+        {offers.length === 0 ? (
+          <Card>
+            <EmptyState
+              icon={Network}
+              title="Sin propiedades de la red"
+              description="Cuando otra inmobiliaria de tu red comparta una propiedad, aparece acá con quién la comercializa."
+            />
+          </Card>
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {offers.map((o) => (
+              <Card key={o.id} className="flex h-full flex-col overflow-hidden">
+                <PropertyCover src={o.photos.find((u) => u.startsWith("https://")) ?? null}>
+                  <span
+                    className={cn(
+                      "absolute left-2.5 top-2.5 rounded-md px-2 py-0.5 text-[11.5px] font-semibold backdrop-blur-sm",
+                      statusTone(o.availability),
+                    )}
+                  >
+                    {statusLabel(o.availability)}
+                  </span>
+                </PropertyCover>
+                <div className="flex flex-1 flex-col p-4">
+                  <p className="truncate text-[14.5px] font-semibold text-ink">{tidyName(o.title) ?? "Sin título"}</p>
+                  <p className="mt-0.5 truncate text-[12.5px] text-muted">
+                    {o.operation} · {o.propertyType}
+                    {placeLine(o.zone, o.city) ? ` · ${placeLine(o.zone, o.city)}` : ""}
+                  </p>
+                  <p className="mt-2 text-[15px] font-bold tabular-nums text-ink">
+                    {money(o.price === null ? null : Number(o.price), o.currency)}
+                  </p>
+                  <p className="mt-1.5 flex min-h-4 flex-wrap gap-x-2.5 text-[12px] text-muted">
+                    {summaryParts({ bedrooms: o.bedrooms, bathrooms: o.bathrooms, parking: null, areaM2: o.areaM2 === null ? null : Number(o.areaM2) }).map((part) => (
+                      <span key={part}>{part}</span>
+                    ))}
+                  </p>
+                  <p className="mt-auto pt-2.5 text-[12px] text-muted">
+                    {o.networkName} · la comercializa <span className="font-medium text-ink">{o.ownerName}</span>
+                  </p>
+                </div>
+              </Card>
+            ))}
+          </div>
+        )}
+      </>
+    );
+  }
 
   const [items, total, zones, sync] = await Promise.all([
     listCatalog(orgId, filters),
@@ -101,6 +174,16 @@ export default async function PropiedadesPage({ searchParams }: PageProps<"/prop
                 </button>
               </form>
             )}
+            {isAdmin && (
+              <Link
+                href="/propiedades/fuente"
+                title="Configurar la hoja de propiedades"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-card px-3 text-[13.5px] font-medium text-ink hover:bg-field"
+              >
+                <Settings className="size-4" strokeWidth={1.7} />
+                <span className="sr-only">Configurar la hoja de propiedades</span>
+              </Link>
+            )}
             <Link
               href="/propiedades/nueva"
               className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-[13.5px] font-medium text-white hover:bg-primary-hover"
@@ -111,6 +194,7 @@ export default async function PropiedadesPage({ searchParams }: PageProps<"/prop
           </>
         }
       />
+      {tabs}
 
       {/* Estado de la sincronización: la hoja es la fuente, el CRM la refleja. */}
       <Card className={cn("mb-5 p-4", sync?.lastStatus === "error" && "border-accent-red/40 bg-accent-red/5")}>

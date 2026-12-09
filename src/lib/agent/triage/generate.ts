@@ -1,4 +1,6 @@
 import { aiChatComplete } from "@/lib/ai/openrouter";
+import { approvedExamples } from "@/lib/agent/feedback";
+import { firstStepPrompt, originForPrompt, type FirstReplyStep } from "@/lib/agent/first-replies";
 import { safeError } from "@/lib/safe-error";
 import type { TriageContext } from "./context";
 import { offeredForPrompt, type Retrieval } from "./retrieval";
@@ -93,6 +95,7 @@ LAS PROPIEDADES
 - Si propiedades_ofrecidas está VACÍA, no existe ninguna propiedad para mostrar. No describas ninguna, no inventes ninguna, no digas "tengo opciones".
 - Si una propiedad tiene "es_alternativa": true, no cumple todo lo que pidió (otra zona, apenas arriba del presupuesto). Decilo así: "no tengo exactamente eso, pero tengo esta en…".
 - "datos_que_no_tenemos" es lo que NO podés afirmar de esa propiedad. Si te preguntan eso, decí que lo consultás.
+- Si una propiedad tiene "de_la_red": true, la comercializa una inmobiliaria colega ("inmobiliaria_responsable") y la ficha ya lo dice. Ofrecela igual, aclarando en pocas palabras que es de una colega y que la visita la coordina el equipo. No prometas condiciones, comisiones ni horarios.
 
 LAS FICHAS SALEN EN ESTE MISMO MENSAJE
 - Las propiedades que ponés en "mostrar" se envían AHORA, debajo de tu texto, con su enlace. Por eso NUNCA preguntes "¿querés que te la mande?", "¿te paso la ficha?" ni "si querés te la muestro": ya la estás mandando. Decí "te paso", "acá tenés", en presente.
@@ -101,6 +104,7 @@ LAS FICHAS SALEN EN ESTE MISMO MENSAJE
 QUÉ HACER EN CADA CASO
 - Si pidió opciones, dijo "sí", "dale", "pasame", o aceptó ver algo, y hay propiedades ofrecidas: MOSTRALAS (poné las claves en "mostrar"). No hagas otra pregunta en lugar de mostrar.
 - Si dice "sí" a una pregunta tuya que tenía dos opciones, tomá la PRIMERA. Nunca repitas el mismo mensaje que ya mandaste.
+- Si pide algo que no tiene que ver con propiedades ni con la inmobiliaria (un poema, una tarea, una receta, deportes, noticias, programación, consejos generales), NO lo hagas: decí en una oración que solo podés ayudar con propiedades y preguntá qué está buscando.
 - Si "lo_que_ya_sabemos.hizo_una_oferta" es true, hizo una oferta o pidió una rebaja: NO la aceptes y NO la rechaces (eso lo decide el propietario). Decile el precio publicado y que le pasás su oferta al asesor, que la consulta con el propietario y le responde.
 - Al comparar con el presupuesto, decí los hechos: "está por encima de tu presupuesto". Nunca "un poco" ni "apenas": minimizar una diferencia es engañar.
 - Si nombró una propiedad puntual, mostrá esa y respondé lo que preguntó.
@@ -127,8 +131,13 @@ function buildPrompt(input: {
   handoff: boolean;
   orgPrompt: string;
   known: Record<string, unknown>;
+  examples?: { customer: string; reply: string }[];
+  firstStep?: FirstReplyStep | null;
 }) {
   const { ctx, retrieval, route, intent, urgency, handoff, orgPrompt, known } = input;
+  const examples = input.examples ?? [];
+  // El guion nunca aplica en una derivación: ahí solo sale el acuse.
+  const firstStep = handoff ? null : (input.firstStep ?? null);
 
   const system = [
     BASE_RULES,
@@ -136,12 +145,20 @@ function buildPrompt(input: {
     "TONO Y REGLAS PROPIAS DE ESTA INMOBILIARIA",
     orgPrompt.trim() || "(sin indicaciones adicionales)",
     "",
+    ...(examples.length && !handoff
+      ? [
+          "RESPUESTAS APROBADAS POR ESTA INMOBILIARIA (solo como guía de TONO y forma; los datos de propiedades, precios y disponibilidad salen SIEMPRE de DATOS VERIFICADOS, nunca de estos ejemplos)",
+          ...examples.map((e, i) => `Ejemplo ${i + 1}\n- Cliente: ${JSON.stringify(e.customer)}\n- Respuesta aprobada: ${JSON.stringify(e.reply)}`),
+          "",
+        ]
+      : []),
     "CLASIFICACIÓN YA RESUELTA (no la discutas ni la cambies)",
     `- Intención: ${intent}`,
     `- Ruta: ${route}`,
     `- Urgencia: ${urgency}`,
     "",
     `TU TAREA EN ESTA RUTA: ${ROUTE_GOAL[route]}`,
+    ...(firstStep ? ["", firstStepPrompt(firstStep)] : []),
     handoff
       ? "\nEsta conversación la sigue una persona del equipo. Escribí SOLO un acuse breve: que lo recibiste y que alguien lo va a ver. No muestres propiedades, no intentes resolverlo, no prometas nada."
       : "",
@@ -153,6 +170,8 @@ function buildPrompt(input: {
       {
         contacto: ctx.contactoNombre,
         lo_que_ya_sabemos: known,
+        // Solo cuando el guion está en curso: el título del anuncio sirve para saludar, no para vender.
+        ...(firstStep ? { anuncio_de_origen: originForPrompt(ctx.origen) } : {}),
         // En derivación no se muestran propiedades: se le pasa la lista vacía para que ni lo intente.
         propiedades_ofrecidas: handoff ? [] : offeredForPrompt(retrieval.offered, retrieval.mode),
         como_se_encontraron: retrieval.mode,
@@ -230,13 +249,17 @@ export async function generateReply(input: {
   handoff: boolean;
   orgPrompt: string;
   known: Record<string, unknown>;
+  /** Paso del guion de primeras respuestas que toca, si hay uno en curso. */
+  firstStep?: FirstReplyStep | null;
   model: string;
   provider?: string;
   params?: Record<string, unknown>;
   /** Segundo intento: qué estuvo mal en la respuesta anterior. */
   correction?: { previous: string; instruction: string };
 }): Promise<GenerateResult> {
-  const { system, user } = buildPrompt(input);
+  // Ejemplos aprobados por un admin de ESTA inmobiliaria (lib/agent/feedback.ts). Si falla la lectura, sin ejemplos.
+  const examples = await approvedExamples(input.ctx.organizationId).catch(() => []);
+  const { system, user } = buildPrompt({ ...input, examples });
 
   const messages: { role: "system" | "user" | "assistant"; content: string }[] = [
     { role: "system", content: system },
