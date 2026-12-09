@@ -13,6 +13,8 @@ import { TOOL_NAMES } from "@/lib/agent/tools";
 import { requireRole } from "@/lib/auth";
 import { approveAsExample, closeFeedback } from "@/lib/agent/feedback";
 import { recordVersion, restoreVersion } from "@/lib/agent/versions";
+import { DEFAULT_TEMPLATE_LANGUAGE } from "@/lib/agent/triage/broker-handoff";
+import { normalizePhone } from "@/lib/publications/logic";
 
 const SCOPES = new Set(["global", "whatsapp", "instagram", "facebook"]);
 // Slugs de OpenRouter llevan barra (proveedor/modelo), p. ej. openai/gpt-4.1-mini.
@@ -155,4 +157,35 @@ export async function savePipelineColors(formData: FormData) {
 
   revalidatePath("/pipeline");
   redirect("/configuracion?tab=pipeline&saved=1");
+}
+
+// Aviso de visitas al corredor: WhatsApp de respaldo (propiedades sin corredor) y plantilla de utilidad aprobada
+// por Meta para avisar fuera de la ventana de 24 h. Va en organizations.metadata.derivacion.
+export async function saveDerivationSettings(formData: FormData) {
+  const session = await requireRole("admin");
+  if (!session) redirect("/");
+  const field = (key: string, max: number) => String(formData.get(key) ?? "").trim().slice(0, max);
+
+  const rawPhone = field("whatsapp", 30);
+  const whatsapp = normalizePhone(rawPhone);
+  if (rawPhone && !whatsapp) redirect("/configuracion?tab=marca&error=" + encodeURIComponent("El WhatsApp de respaldo tiene que tener código de país."));
+  const plantilla = field("plantilla", 512).toLowerCase();
+  if (plantilla && !/^[a-z0-9_]+$/.test(plantilla)) {
+    redirect("/configuracion?tab=marca&error=" + encodeURIComponent("El nombre de la plantilla va como en Meta: minúsculas, números y guion bajo."));
+  }
+  const idioma = field("idioma", 8);
+  const derivacion = {
+    whatsapp,
+    nombre: field("nombre", 80) || null,
+    plantilla: plantilla || null,
+    idioma: /^[a-z]{2,3}(_[A-Z]{2})?$/.test(idioma) ? idioma : DEFAULT_TEMPLATE_LANGUAGE,
+  };
+
+  await getDb()
+    .update(organizations)
+    .set({ metadata: sql`coalesce(${organizations.metadata}, '{}'::jsonb) || ${JSON.stringify({ derivacion })}::jsonb`, updatedAt: sql`now()` })
+    .where(eq(organizations.id, session.organizationId));
+
+  revalidatePath("/configuracion");
+  redirect("/configuracion?tab=marca&saved=1");
 }

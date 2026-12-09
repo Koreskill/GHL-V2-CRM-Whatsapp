@@ -4,6 +4,7 @@ import { resolveModel } from "@/lib/ai/openrouter";
 import { reportIncident } from "@/lib/incidents/report";
 import type { ResolvedAgentConfig } from "../config";
 import { FIRST_REPLY_ROUTES, pickFirstStep } from "../first-replies";
+import { buildSummary, shouldOfferVisit, visitAcceptance, withVisitOffer } from "./broker-handoff";
 import { detectOperation, extractAmounts, loadOfferableCatalog, normalize, type CatalogProperty } from "./catalog-search";
 import { buildTriageContext, stateForDecision, type TriageContext } from "./context";
 import { extractProfileFields, type ExtractedFields } from "./extract";
@@ -94,8 +95,16 @@ export type ComposeResult = {
    * fecha: el bot no puede confirmarla). Null si no pidió visita o no está claro cuál propiedad.
    */
   visitRequest: { propertyId: string; note: string } | null;
-  /** Cómo salió la respuesta: del modelo, del modelo tras corregirse, o armada por código. */
-  source: "modelo" | "modelo_corregido" | "modelo_respaldo" | "determinista" | null;
+  /**
+   * La visita se le deriva al corredor a cargo (lo hace `run.ts` después de enviar, solo en automático). Null si
+   * no hay una propiedad propia clara o si esa visita ya se derivó en esta conversación.
+   */
+  brokerHandoff: { propertyId: string; summary: string } | null;
+  /**
+   * Cómo salió la respuesta: del modelo, del modelo tras corregirse, armada por código o, en «derivacion», el
+   * texto fijo que contesta al «sí» de la oferta de visita (verdadero por construcción: sale sin revisión).
+   */
+  source: "modelo" | "modelo_corregido" | "modelo_respaldo" | "determinista" | "derivacion" | null;
   /** Paso del guion de primeras respuestas que guió esta respuesta (empieza en 1), o null. */
   firstReply: { step: number; total: number } | null;
   error: string | null;
@@ -205,6 +214,7 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
     violations: [],
     notifyTeam: false,
     visitRequest: null,
+    brokerHandoff: null,
     source: null,
     firstReply: null,
     error: null,
@@ -359,12 +369,51 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
   //    precio es darle una tasación implícita (pasó: "¿cuánto vale mi casa en Fisherton?" recibió
   //    una ficha de USD 185.000), y además no es su casa.
   const noListings = routing.handoff || NO_LISTING_ROUTES.includes(routing.route);
+
+  // Último mensaje del bot: para no repetirlo textual y para saber si le ofrecimos una visita.
+  const lastBotMessage = [...ctx.historial].reverse().find((m) => m.de === "inmobiliaria")?.texto ?? null;
+  const derived = new Set(ctx.visitasDerivadas);
+  const summaryFor = () =>
+    buildSummary({
+      operacion: retrieval.criteria.operation,
+      tipos: retrieval.criteria.propertyTypes,
+      zonas: retrieval.criteria.zones,
+      presupuestoMax: retrieval.criteria.priceMax,
+      moneda: retrieval.criteria.currency,
+      dormitorios: retrieval.criteria.bedroomsMin,
+      consulta: ctx.historial.find((m) => m.de === "contacto")?.texto ?? text,
+    });
+
+  // ── Aceptó la visita que le ofrecimos ──
+  // Se reconoce en código, sin depender del clasificador: un «sí, dale» suelto puede salir con confianza baja
+  // (ruta de aclaración) y quedar de borrador, y entonces el corredor nunca se entera. La respuesta es fija.
+  const accepted = routing.handoff ? null : visitAcceptance({ text, lastBotMessage, offered: retrieval.offered.map((o) => o.property), derived });
+  if (accepted) {
+    const { property, already } = accepted;
+    return {
+      ...empty,
+      disposition: "responder",
+      text: accepted.reply,
+      shownPropertyIds: [property.id],
+      classification,
+      routing: { route: "coordinar_visita", reason: "Aceptó la visita que le ofrecimos", handoff: false },
+      retrieval,
+      notifyTeam: true,
+      visitRequest: { propertyId: property.id, note: `Aceptó la visita que le ofreció el agente: «${text.slice(0, 280)}»` },
+      brokerHandoff: already ? null : { propertyId: property.id, summary: summaryFor() },
+      handoffReason: already ? "Volvió a pedir la visita: ya está derivada al corredor" : "Aceptó la visita: se le avisa al corredor a cargo",
+      source: "derivacion",
+    };
+  }
+
   const offeredForTurn = noListings ? { ...retrieval, offered: [], totalExact: 0, totalAlternatives: 0 } : retrieval;
   // Oferta o pedido de rebaja: lo decide Jev (pregunta tipada), no el texto del modelo.
   const makesOffer = !routing.handoff && classification.makesOffer >= 0.6;
   const known: Record<string, unknown> = {
     ...knownFacts(ctx, retrieval),
     ...(makesOffer ? { hizo_una_oferta: true } : {}),
+    // La visita de alguna propiedad ofrecida ya se le pasó al corredor: no se vuelve a ofrecer ni a pedir horarios.
+    ...(offeredForTurn.offered.some((o) => derived.has(o.property.id)) ? { visita_ya_derivada_al_agente: true } : {}),
   };
   const allowedAmounts = allowedAmountsFor(ctx, offeredForTurn);
   const allowedAreas = offeredForTurn.offered
@@ -376,8 +425,6 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
     tour: offeredForTurn.offered.some((o) => Boolean(o.property.tour360Url)),
   };
 
-  // Último mensaje del bot: para no repetirlo textual.
-  const lastBotMessage = [...ctx.historial].reverse().find((m) => m.de === "inmobiliaria")?.texto ?? null;
   const validRefs = new Set(offeredForTurn.offered.map((o) => o.ref));
 
   // Si ESTA respuesta va a llevar fichas: las que eligió el modelo, o la propiedad que el cliente
@@ -535,7 +582,6 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
   }
 
   const cards = noListings ? "" : renderCards(selected.map((o) => o.property), channel);
-  const finalText = [reply.reply_text, cards].filter((part) => part && part.trim()).join("\n\n");
 
   // Solo las rutas de derivación (reclamo, pide una persona, tema delicado) pausan el bot. Si el
   // modelo pidió ayuda del equipo en una consulta comercial, se contesta igual y se avisa: antes,
@@ -563,6 +609,20 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
     visitRequested && offeredForTurn.offered.length === 1 && !offeredForTurn.offered[0].property.network
       ? { propertyId: offeredForTurn.offered[0].property.id, note: `Lo que pidió el cliente: «${text.slice(0, 280)}»` }
       : null;
+  // Pidió la visita por su cuenta («quiero verla»): también va al corredor, salvo que ya se le haya pasado.
+  const brokerHandoff = visitRequest && !derived.has(visitRequest.propertyId) ? { propertyId: visitRequest.propertyId, summary: summaryFor() } : null;
+
+  // Con la ficha de UNA propiedad propia, el mensaje termina ofreciendo la visita (la agrega el código: así el «sí»
+  // siguiente se reconoce sin depender del modelo). No se ofrece si ya está derivada, si ya la está pidiendo o si el
+  // texto ya habla de visitas.
+  const offerVisit = shouldOfferVisit({
+    selected: selected.map((o) => o.property),
+    derived,
+    visitRequested,
+    replyText: reply.reply_text,
+    previousBotMessages: ctx.historial.filter((m) => m.de === "inmobiliaria").map((m) => m.texto),
+  });
+  const finalText = withVisitOffer([reply.reply_text, cards].filter((part) => part && part.trim()).join("\n\n"), offerVisit);
   // Una propiedad de la red no se registra como visita propia: se avisa con quién hay que coordinar.
   const networkVisit =
     visitRequested && offeredForTurn.offered.length === 1 ? offeredForTurn.offered[0].property.network ?? null : null;
@@ -587,6 +647,7 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
     disposition: mustHandoff ? "derivar" : finalText ? "responder" : "derivar",
     notifyTeam,
     visitRequest,
+    brokerHandoff,
     text: finalText || null,
     shownPropertyIds: mustHandoff ? [] : ownIds(selected),
     shownNetworkListingIds: mustHandoff ? [] : networkIds(selected),

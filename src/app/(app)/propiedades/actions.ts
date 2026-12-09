@@ -7,6 +7,7 @@ import { getDb } from "@/db";
 import { properties } from "@/db/schema";
 import { isUuid } from "@/lib/api";
 import { authorizeAction } from "@/lib/deals/guard";
+import { normalizePhone } from "@/lib/publications/logic";
 
 const OPERATIONS = new Set(["venta", "alquiler", "temporario"]);
 const TYPES = new Set(["departamento", "casa", "ph", "terreno", "local", "oficina", "cochera", "otro"]);
@@ -147,6 +148,30 @@ export async function updateProperty(formData: FormData) {
   if (!updated.length) redirect("/propiedades");
 
   revalidatePath("/propiedades");
+  revalidatePath(`/propiedades/${id}`);
+  redirect(`/propiedades/${id}?guardado=1`);
+}
+
+/**
+ * Corredor a cargo (nombre y WhatsApp): recibe el aviso cuando alguien pide visitar la propiedad.
+ *
+ * Solo toca `metadata.corredor`: NO marca `manually_edited_at`, así la hoja sigue actualizando precio y estado.
+ * Si la hoja trae la columna del corredor, la próxima sincronización la pisa (la hoja es la fuente).
+ */
+export async function saveBroker(formData: FormData) {
+  const { orgId } = await authorizeAction();
+  const id = text(formData, "propertyId", 64);
+  if (!isUuid(id)) redirect("/propiedades");
+  const rawPhone = text(formData, "brokerWhatsapp", 30);
+  const whatsapp = normalizePhone(rawPhone);
+  if (rawPhone && !whatsapp) fail(`/propiedades/${id}`, "El WhatsApp del corredor tiene que tener código de país (ej. 5493415550000).");
+  const corredor = whatsapp ? { nombre: text(formData, "brokerName", 80) || null, whatsapp } : null;
+
+  await getDb()
+    .update(properties)
+    .set({ metadata: sql`coalesce(${properties.metadata}, '{}'::jsonb) || ${JSON.stringify({ corredor })}::jsonb`, updatedAt: sql`now()` })
+    .where(and(eq(properties.id, id), eq(properties.organizationId, orgId)));
+
   revalidatePath(`/propiedades/${id}`);
   redirect(`/propiedades/${id}?guardado=1`);
 }

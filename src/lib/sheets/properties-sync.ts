@@ -5,6 +5,7 @@ import { reportIncident, resolveIncidents } from "@/lib/incidents/report";
 import { safeError } from "@/lib/safe-error";
 import { readSheet } from "./client";
 import { mediaFromDescription } from "@/lib/properties/media";
+import { normalizePhone } from "@/lib/publications/logic";
 import {
   date, inferOperation, int, list, mapHeader, needsReview, num, parseOperation, parseStatus, parseType, resolvePrice, url, urlFromFormula, urlList,
   type Field,
@@ -229,6 +230,13 @@ export async function syncPropertiesFromSheet(orgId: string): Promise<SyncResult
     put("superficie_tipo", cell(row, "areaKind"));
     put("precio_texto", cell(row, "priceSourceText"));
 
+    // Corredor a cargo: va en metadata (no en features, que se rehace en cada sincronización y se muestra en la
+    // ficha). Solo si la hoja tiene la columna: si no la tiene, se respeta el que se cargó a mano en el CRM.
+    const brokerColumns = index.brokerWhatsapp !== undefined || index.brokerName !== undefined;
+    const brokerPhone = normalizePhone(cell(row, "brokerWhatsapp"));
+    if (cell(row, "brokerWhatsapp") && !brokerPhone) rowIssues.push("El WhatsApp del corredor no es un número válido (con código de país)");
+    const corredor = brokerPhone ? { nombre: cell(row, "brokerName") ?? null, whatsapp: brokerPhone } : null;
+
     const values = {
       organizationId: orgId,
       externalId,
@@ -261,6 +269,7 @@ export async function syncPropertiesFromSheet(orgId: string): Promise<SyncResult
       syncStatus: rowIssues.length ? "error" : "ok",
       syncIssues: rowIssues,
       features: extra,
+      metadata: brokerColumns ? { corredor } : {},
     };
 
     await db
@@ -300,6 +309,9 @@ export async function syncPropertiesFromSheet(orgId: string): Promise<SyncResult
           syncStatus: values.syncStatus,
           syncIssues: values.syncIssues,
           features: values.features,
+          ...(brokerColumns
+            ? { metadata: sql`coalesce(${properties.metadata}, '{}'::jsonb) || ${JSON.stringify({ corredor })}::jsonb` }
+            : {}),
           updatedAt: sql`now()`,
         },
       });

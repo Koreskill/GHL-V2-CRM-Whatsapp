@@ -22,7 +22,8 @@ import { DEFAULT_MODEL, DEFAULT_REPLY_DELAY_SECONDS, DEFAULT_SYSTEM_PROMPT, merg
 import { DEFAULT_FIRST_STEPS, MAX_FIRST_STEPS, MAX_STEP_CHARS, parseFirstReplies } from "@/lib/agent/first-replies";
 import { DEFAULT_TOOLS, TOOL_LABELS, TOOL_NAMES } from "@/lib/agent/tools";
 import { cn } from "@/lib/utils";
-import { saveAgentConfig, savePipelineColors } from "./actions";
+import { saveAgentConfig, saveDerivationSettings, savePipelineColors } from "./actions";
+import { readDerivationSettings, type DerivationSettings } from "@/lib/agent/triage/broker-handoff";
 
 type AgentTab = "global" | Channel;
 type Tab = "cuentas" | "pipeline" | "marca" | "calendario" | AgentTab;
@@ -105,6 +106,17 @@ export default async function ConfiguracionPage({ searchParams }: PageProps<"/co
             {saved && <span className="ml-2 font-medium text-accent-green">Guardado.</span>}
           </p>
           <BrandingForm branding={await getOrgBranding(orgId)} />
+        </Card>
+        <Card className="mt-5 p-6">
+          <p className="text-[15px] font-semibold text-ink">Aviso de visitas al corredor</p>
+          <p className="mb-5 text-[13px] text-muted">
+            Cuando alguien pide visitar una propiedad, el agente le avisa por WhatsApp al corredor cargado en esa propiedad. Si
+            la propiedad no tiene corredor, el aviso va a este número de respaldo (no puede ser el mismo número del agente). Si
+            el corredor no le escribió a tu número en las últimas 24 h, Meta solo deja mandarle una plantilla de utilidad
+            aprobada: poné su nombre acá.
+          </p>
+          {typeof params.error === "string" && <p className="mb-4 rounded-lg bg-accent-red/10 px-3 py-2 text-[13px] text-accent-red">{params.error}</p>}
+          <DerivationForm settings={readDerivationSettings((await getOrganization(orgId))?.metadata)} />
         </Card>
       </>
     );
@@ -458,5 +470,37 @@ export default async function ConfiguracionPage({ searchParams }: PageProps<"/co
         </Card>
       </form>
     </>
+  );
+}
+
+const settingsField = "h-9 rounded-lg border border-line bg-field px-3 text-[13.5px] text-ink focus:border-primary focus:outline-none";
+
+function DerivationForm({ settings }: { settings: DerivationSettings }) {
+  return (
+    <form action={saveDerivationSettings} className="grid max-w-2xl gap-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="flex flex-col gap-1 text-[12.5px] text-muted">
+          WhatsApp de respaldo (con código de país)
+          <input name="whatsapp" defaultValue={settings.whatsapp ?? ""} placeholder="5493415550000" inputMode="tel" className={settingsField} />
+        </label>
+        <label className="flex flex-col gap-1 text-[12.5px] text-muted">
+          A nombre de
+          <input name="nombre" defaultValue={settings.nombre ?? ""} maxLength={80} placeholder="Recepción" className={settingsField} />
+        </label>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="flex flex-col gap-1 text-[12.5px] text-muted">
+          Plantilla de utilidad aprobada (nombre en Meta)
+          <input name="plantilla" defaultValue={settings.plantilla ?? ""} placeholder="aviso_corredor_visita" className={settingsField} />
+        </label>
+        <label className="flex flex-col gap-1 text-[12.5px] text-muted">
+          Idioma de la plantilla
+          <input name="idioma" defaultValue={settings.idioma} placeholder="es_AR" className={settingsField} />
+        </label>
+      </div>
+      <div>
+        <Button type="submit">Guardar aviso</Button>
+      </div>
+    </form>
   );
 }
