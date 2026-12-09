@@ -3,6 +3,7 @@ import { getDb } from "@/db";
 import { readAttribution, type AdOrigin } from "@/lib/inbox/attribution";
 import { loadDerivations, type DerivationKind } from "@/lib/inbox/derivations";
 import { derivedForPrompt } from "@/lib/inbox/media";
+import { derivedPropertyIds } from "./broker-handoff";
 import {
   contacts,
   conversations,
@@ -80,6 +81,8 @@ export type TriageContext = {
   origen: AdOrigin | null;
   /** Para saber en qué paso del guion de primeras respuestas está el bot. */
   salientes: { delBot: number; deOtros: number };
+  /** Propiedades cuya visita ya se derivó al corredor (conversations.metadata.derivaciones): no se vuelve a ofrecer. */
+  visitasDerivadas: string[];
 };
 
 function faltantes(p: {
@@ -322,6 +325,7 @@ export async function buildTriageContext(input: {
     })),
     origen: readAttribution(convRow?.metadata),
     salientes: { delBot: Number(outbound?.bot ?? 0), deOtros: Number(outbound?.otros ?? 0) },
+    visitasDerivadas: derivedPropertyIds(convRow?.metadata),
   };
 }
 

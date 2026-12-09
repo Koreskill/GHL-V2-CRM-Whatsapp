@@ -514,8 +514,11 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
     // Excepción: un paso del guion de primeras respuestas. Lo escribió un administrador y el mensaje típico
     // de un anuncio ("hola, quiero más información") sale con confianza baja; sin esto, el guion nunca
     // contestaría justo ahí. Un texto armado por código sigue siendo borrador.
+    // El «sí» a la oferta de visita (source «derivacion») es un texto fijo y verdadero: sale sin revisión, o el corredor
+    // nunca se entera.
     const needsReview =
-      (route === "aclaracion" && !composed.firstReply) || (composed.source === "determinista" && composed.disposition === "responder");
+      composed.source !== "derivacion" &&
+      ((route === "aclaracion" && !composed.firstReply) || (composed.source === "determinista" && composed.disposition === "responder"));
     if (needsReview && policy.autoReply === "auto" && composed.text) {
       await finish(triageId, {
         ...record,
@@ -581,6 +584,20 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
         // La visita es un registro de apoyo: si falla, el cliente ya tiene su respuesta y el
         // equipo igual recibe el aviso por la campanita.
       });
+    }
+
+    // Pidió la visita de una propiedad propia: se le avisa al corredor a cargo por WhatsApp, con el historial. Ya se
+    // le contestó que un agente lo contacta; cómo salió el aviso queda en la campanita. El bot sigue activo.
+    if (composed.brokerHandoff) {
+      const { deriveToBroker } = await import("../broker-notify");
+      const broker = await deriveToBroker({
+        organizationId: conv.organizationId,
+        conversationId,
+        propertyId: composed.brokerHandoff.propertyId,
+        summary: composed.brokerHandoff.summary,
+        triggerMessageId: trigger.id,
+      });
+      record.handoffReason = [record.handoffReason, broker.detalle].filter(Boolean).join(". ");
     }
 
     // Hay algo para que haga una persona (fotos que no están, un dato por confirmar): se contestó

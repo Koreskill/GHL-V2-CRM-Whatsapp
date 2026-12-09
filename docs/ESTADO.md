@@ -2,7 +2,7 @@
 
 Estado vivo del proyecto: un solo documento, se actualiza al cerrar cada tarea. Las reglas técnicas viven en [CLAUDE.md](../CLAUDE.md); los análisis largos, en [historial/](historial/).
 
-Última actualización: 2026-12-09 (tarde) · Rama local `oficina/cowin-despliegue` (sale de `feat/operacion-campanas-seguimientos`, PR #5) con los cambios del 09/12 commiteados, **sin push** · producción sigue en `main` `03112ab`.
+Última actualización: 2026-12-09 (noche) · Rama local `oficina/cowin-whatsapp-derivacion` (encima de `oficina/cowin-despliegue`, que sale de `feat/operacion-campanas-seguimientos`, PR #5) con la derivación de visitas al corredor, **sin push** · producción sigue en `main` `03112ab`.
 
 ## Producción hoy (revisado 2026-12-09)
 
@@ -50,7 +50,7 @@ Lo que tiene que hacer el agente (pedido del 2026-11-19), contra lo que existe:
 | Conocimiento de cada inmobiliaria: propiedades, estados, características, links y multimedia | **Hecho** (hoja → catálogo; el bot lo consulta y arma las fichas por código) |
 | Días disponibles para visitas | Hecho en código (agenda interna o Cal.com), **sin configurar** en producción |
 | Conocimiento de la red: propiedades compartidas | **El bot busca en la red** (herramienta `buscar_en_red`, la cartera propia primero, la ficha dice quién la comercializa) y hay una pestaña Red en Propiedades: está en la rama, **sin desplegar**. Falta compartir y retirar desde la pantalla, la propagación y el aviso a la dueña (H-01 a H-03) |
-| WhatsApp del corredor a cargo de cada propiedad, y avisarle | **Falta** (etapa 3: responsable por propiedad, reglas de aviso, plantilla de utilidad) |
+| WhatsApp del corredor a cargo de cada propiedad, y avisarle | **Hecho en la rama `oficina/cowin-whatsapp-derivacion`, sin desplegar:** corredor por propiedad (hoja o ficha) con respaldo de la inmobiliaria; la ficha ofrece la visita, el «sí» la deriva y el corredor recibe por WhatsApp nombre, celular, propiedad, resumen e historial. Fuera de las 24 h sale la plantilla de utilidad (borrador para Meta). Detalle: [historial/2026-12-09-whatsapp-derivacion-corredor.md](historial/2026-12-09-whatsapp-derivacion-corredor.md). Faltan reglas de aviso configurables y el aviso por email |
 | Entradas de Zonaprop, Argenprop, KiteProp y carteles | **Falta** el origen (`lead_source`) y el reconocimiento por código o enlace de portal (etapa 2). Los anuncios de Meta ya se detectan |
 | Etiquetar canal de contacto, interés y % de compatibilidad | Interés y compatibilidad **hechos** (se ven en la bandeja). Falta el origen por portal o cartel (etapa 2) |
 | Responder a texto y voz | Hecho en el PR #5 (transcripción y lectura de imágenes), **no desplegado** |
@@ -93,8 +93,26 @@ El procedimiento completo, con responsables y criterios de cierre, está en [his
   - En la base: el agente de Instagram está configurado y apagado, y están cargados la red y los ejemplos.
   - El Laboratorio con canal Instagram dio 6 conversaciones; recomendó la red cuando correspondía (corrida `9c90c54f…`).
   - Verificado con `typecheck` y `eslint`.
+- **2026-12-09 (noche) — Derivación de visitas al corredor** → [historial/2026-12-09-whatsapp-derivacion-corredor.md](historial/2026-12-09-whatsapp-derivacion-corredor.md).
+  - La ficha de una propiedad propia termina ofreciendo la visita. El «sí» lo reconoce el código y recibe un texto fijo.
+  - En automático, el corredor recibe el aviso por WhatsApp con el historial: texto libre si le escribió en las últimas 24 h; si no, la plantilla de utilidad y, cuando la toca, el historial.
+  - La marca queda en `conversations.metadata.derivaciones` y esa visita no se vuelve a ofrecer. El bot no le contesta a un corredor.
+  - Corredor por propiedad en la hoja o en la ficha; respaldo y plantilla en Configuración → Marca. Sin migración.
+  - Verificado con `typecheck`, `lint`, `build` y `scripts/simular-derivacion.ts`, sin base ni modelos.
+  - **Sin probar:** el envío real por Zernio, la plantilla en Meta y la redacción del modelo.
 
 ## Pendiente
+
+**Derivación al corredor (T-20261209-1609), lo que tiene que hacer el CEO, en orden:**
+1. [ ] Desplegar lo anterior: 0026 en el SQL Editor y PR #5 (ver «Orden para desplegar» arriba).
+2. [ ] Subir `oficina/cowin-whatsapp-derivacion` y mergearla a `main` (PR aparte, después del PR #5). El merge despliega. No trae migraciones. El agente sigue en Borrador, así que no sale nada solo.
+3. [ ] Conectar el número nuevo de Cowin en Zernio y asignarlo a la inmobiliaria que tiene la cartera (hoy Ramirez Loy: 75 propiedades).
+4. [ ] Crear en WhatsApp Manager la plantilla `aviso_corredor_visita` con el texto del borrador. Cuando Meta la apruebe, cargar su nombre en Configuración → Marca → «Aviso de visitas al corredor».
+5. [ ] Cargar el corredor de cada propiedad (columnas «corredor» y «whatsapp corredor» en la hoja y sincronizar, o «Corredor a cargo» en la ficha) y el WhatsApp de respaldo.
+6. [ ] Que cada corredor le escriba un «hola» al número nuevo: así recibe el historial completo sin plantilla durante 24 h. El bot no le contesta.
+7. [ ] Pegar el prompt nuevo (reemplaza A-06) en Configuración → WhatsApp y probar en el Laboratorio.
+8. [ ] Prueba real: pasar a automático un rato, escribir desde un celular propio por una propiedad cuyo corredor de prueba sea otro celular del equipo, decir «sí» y ver que llegue el aviso. Revisar la campanita.
+9. [ ] Dejar WhatsApp en automático (OK del CEO).
 
 **Del 09/12** (orden por impacto; detalle en el informe):
 - [x] Cartera de Ramirez Loy en su inmobiliaria (A-01): 75 movidas el 09/12, con su hoja.
@@ -103,7 +121,7 @@ El procedimiento completo, con responsables y criterios de cierre, está en [his
 - [ ] Después del despliegue: `/api/health` 200, abrir la bandeja y ver la pestaña Propiedades → Red.
 - [ ] ¿Las 44 de Juri van a una inmobiliaria propia? Hoy quedan en Kore, pausadas y sin hoja.
 - [ ] Búsqueda tomada como referencia: «Fisherton, 3 dormitorios, hasta 260 mil» omitió la propiedad propia (A-05). Arreglar y correr `npm test`.
-- [ ] Prompt de WhatsApp de Kore: reemplazarlo antes de reconectar WhatsApp (A-06). Ya está en Borrador (A-08, 09/12).
+- [ ] Prompt de WhatsApp de Kore: reemplazarlo antes de reconectar WhatsApp (A-06). Ya está en Borrador (A-08, 09/12). **El prompt nuevo está listo** en [historial/2026-12-09-whatsapp-derivacion-corredor.md](historial/2026-12-09-whatsapp-derivacion-corredor.md); falta pegarlo.
 - [ ] Ficha de la red con enlace y foto (A-10) y propagación (H-02).
 - [ ] Borrar la red de prueba y los ejemplos cuando no sirvan (SQL en el informe, §5). Nunca sumar Ramirez Loy a esa red.
 
@@ -143,5 +161,6 @@ El procedimiento completo, con responsables y criterios de cierre, está en [his
 
 - ¿Cuánto tiempo guarda Meta un adjunto entrante? El OpenAPI de Zernio dice "un plazo limitado" sin número. La copia se hace en segundos; los reintentos cubren ~8 minutos.
 - Supabase: ¿plan Pro para tener staging o un proyecto aparte?
-- Aviso al corredor: ¿WhatsApp, email o ambos? ¿Qué disparadores por defecto?
+- Aviso al corredor: WhatsApp cuando pide visita (CEO, 09/12; hecho en la rama). Falta decidir el email de respaldo y otros disparadores (oferta, compatibilidad alta).
+- ¿En qué inmobiliaria va el número nuevo de Cowin? La cartera está en Ramirez Loy y el agente de WhatsApp configurado (en Borrador) es el de Kore.
 - Audios por propiedad: ¿grabados por la inmobiliaria o voz sintética?

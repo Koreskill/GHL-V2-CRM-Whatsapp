@@ -15,6 +15,11 @@ export async function handleTriage(job: Job): Promise<HandlerResult> {
   if (!conversationId || !messageId || !job.organizationId) return { outcome: "skip", reason: "payload incompleto" };
   if (!(await canAutomate(job.organizationId))) return { outcome: "skip", reason: "org_inactive" };
 
+  // Un corredor (número cargado en una propiedad o de respaldo) no es un contacto: el bot no le contesta. Si tenía
+  // avisos de visita por plantilla esperando, ahora que escribió (ventana abierta) se le manda cada historial.
+  const { handleBrokerInbound } = await import("@/lib/agent/broker-notify");
+  if (await handleBrokerInbound(job.organizationId, conversationId)) return { outcome: "done", result: { status: "skipped", reason: "corredor" } };
+
   // Una baja no se le pasa al modelo: se confirma con un texto fijo y no se gasta un token.
   const [msg] = await getDb()
     .select({ body: messages.body })

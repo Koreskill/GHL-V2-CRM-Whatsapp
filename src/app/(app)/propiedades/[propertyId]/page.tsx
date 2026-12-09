@@ -20,12 +20,13 @@ import { PropertyCover } from "@/components/properties/property-cover";
 import { organizeProperty, type MediaLink } from "@/lib/properties/organize";
 import { statusTone } from "@/lib/properties/status";
 import { VISIT_LABEL, VISIT_TONE } from "@/components/visits/visit-card";
-import { Card, PageHeader } from "@/components/ui/primitives";
+import { Button, Card, PageHeader } from "@/components/ui/primitives";
 import { isUuid } from "@/lib/api";
 import { requireOrgId } from "@/lib/auth";
 import { formatListDate } from "@/lib/format";
 import { getProperty, listPropertyInterest } from "@/lib/properties/catalog";
-import { resyncProperty } from "../actions";
+import { resyncProperty, saveBroker } from "../actions";
+import { readPropertyBroker } from "@/lib/agent/triage/broker-handoff";
 import { listVisitsByProperty } from "@/lib/visits/queries";
 import { cn } from "@/lib/utils";
 
@@ -63,6 +64,7 @@ export default async function PropiedadPage({ params, searchParams }: PageProps<
 
   // Toda la presentación sale del organizador: mismos bloques, mismo orden y textos prolijos en cada propiedad.
   const org = organizeProperty(property);
+  const broker = readPropertyBroker(property.metadata);
   const price = org.priceLabel;
 
   return (
@@ -94,6 +96,9 @@ export default async function PropiedadPage({ params, searchParams }: PageProps<
         <p className="mb-5 rounded-lg bg-accent-green/10 px-3 py-2 text-[13px] text-accent-green">
           Cambios guardados.
         </p>
+      )}
+      {typeof sp.error === "string" && (
+        <p className="mb-5 rounded-lg bg-accent-red/10 px-3 py-2 text-[13px] text-accent-red">{sp.error}</p>
       )}
       {pubFlag && (
         <p className="mb-5 rounded-lg bg-accent-green/10 px-3 py-2 text-[13px] text-accent-green">
@@ -296,6 +301,37 @@ export default async function PropiedadPage({ params, searchParams }: PageProps<
               </p>
             </Card>
           )}
+
+          {/* Privado del tenant: el número del corredor no sale en la ficha ni va al modelo. */}
+          <Card className="p-5">
+            <h2 className="text-[15px] font-semibold text-ink">Corredor a cargo</h2>
+            <p className="mt-1 text-[12px] text-muted">
+              Cuando alguien pide visitarla, el agente le avisa por WhatsApp con el historial. Sin corredor, va al WhatsApp de
+              respaldo de Configuración → Marca.
+            </p>
+            <form action={saveBroker} className="mt-3 grid gap-2">
+              <input type="hidden" name="propertyId" value={property.id} />
+              <input
+                name="brokerName"
+                defaultValue={broker?.nombre ?? ""}
+                maxLength={80}
+                placeholder="Nombre"
+                aria-label="Nombre del corredor"
+                className="h-9 rounded-lg border border-line bg-field px-3 text-[13.5px] text-ink focus:border-primary focus:outline-none"
+              />
+              <input
+                name="brokerWhatsapp"
+                defaultValue={broker?.whatsapp ?? ""}
+                inputMode="tel"
+                placeholder="WhatsApp con código de país (5493415550000)"
+                aria-label="WhatsApp del corredor"
+                className="h-9 rounded-lg border border-line bg-field px-3 text-[13.5px] text-ink focus:border-primary focus:outline-none"
+              />
+              <div>
+                <Button type="submit">Guardar corredor</Button>
+              </div>
+            </form>
+          </Card>
 
           <Card className="p-5">
             <h2 className="text-[15px] font-semibold text-ink">Origen</h2>

@@ -54,7 +54,8 @@ export const ROUTE_GOAL: Record<Route, string> = {
   ficha_propiedad:
     "Consulta por una propiedad concreta. Respondé SOLO con los datos de la ficha que está en el contexto. Si un dato no está, decí que lo vas a confirmar; no lo completes.",
   coordinar_visita:
-    "Quiere ver una propiedad. Si ya propuso día y hora, decile que lo anotaste y que un asesor se lo confirma, y pedile un horario alternativo por si ese no se puede. Si no propuso, pedile días y horarios que le queden cómodos. Si no está claro cuál propiedad quiere ver, preguntalo. NUNCA confirmes la fecha: la agenda la confirma el equipo.",
+    // Pedido del CEO (09/12): la visita no se agenda en el chat, se le pasa al corredor a cargo con el historial.
+    "Quiere ver una propiedad. Si está claro cuál, decile que un agente de la inmobiliaria se va a poner en contacto para coordinar la visita; si propuso día u horario, decile que se lo pasás. No le pidas días ni horarios. Si no está claro cuál propiedad quiere ver, preguntalo. NUNCA confirmes una fecha: la confirma el agente.",
   derivar_reclamo:
     // Antes decía "…una persona del equipo y cuándo", y el modelo inventó "dentro de las próximas
     // 24 horas": un plazo que la inmobiliaria nunca definió. Prometerlo y no cumplirlo empeora el reclamo.

@@ -12,7 +12,8 @@ export type Field =
   | "rooms" | "bedrooms" | "bathrooms" | "toilettes" | "parking"
   | "amenities" | "description"
   | "coverUrl" | "coverPreview" | "galleryUrls" | "videoUrl" | "tour360Url" | "sourceUrl"
-  | "externalUpdatedAt" | "internalNotes" | "qualityNote";
+  | "externalUpdatedAt" | "internalNotes" | "qualityNote"
+  | "brokerName" | "brokerWhatsapp";
 
 // Cada campo con los nombres que puede tener su encabezado, en español y en inglés (snake_case o
 // con espacios). Se comparan sin acentos, sin mayúsculas y tratando _ - . como espacio.
@@ -62,6 +63,10 @@ export const COLUMNS: Record<Field, string[]> = {
   externalUpdatedAt: ["fecha de actualizacion", "fecha de actualización", "actualizado", "ultima actualizacion", "source_checked_at", "updated_at", "fecha verificacion", "verificado"],
   internalNotes: ["observaciones internas", "observaciones", "notas internas", "notes", "notas"],
   qualityNote: ["data_quality_note", "nota de calidad", "nota calidad", "quality_note", "calidad del dato"],
+
+  // Corredor a cargo: a su WhatsApp va el aviso cuando alguien pide visitar la propiedad. Privado: no sale en la ficha.
+  brokerName: ["corredor", "corredor a cargo", "nombre corredor", "nombre del corredor", "agente a cargo", "asesor a cargo", "broker", "broker_name"],
+  brokerWhatsapp: ["whatsapp corredor", "whatsapp del corredor", "celular corredor", "celular del corredor", "telefono corredor", "whatsapp asesor", "whatsapp del asesor", "whatsapp agente", "broker_whatsapp", "broker_phone"],
 };
 
 /** Sin acentos, en minúsculas, con _ - . / como espacio y espacios colapsados. */
@@ -309,6 +314,8 @@ export const FIELD_INFO: Partial<Record<Field, { label: string; level: FieldLeve
   description: { label: "Descripción", level: "opcional", hint: "Texto libre; los enlaces de video o tour que contenga se detectan." },
   galleryUrls: { label: "Galería de fotos", level: "opcional", hint: "Enlaces https separados por coma." },
   externalUpdatedAt: { label: "Fecha de verificación", level: "opcional", hint: "dd/mm/aaaa." },
+  brokerName: { label: "Corredor a cargo", level: "opcional", hint: "Nombre del corredor que lleva la propiedad." },
+  brokerWhatsapp: { label: "WhatsApp del corredor", level: "opcional", hint: "Con código de país (5493415550000). Recibe el aviso cuando alguien pide visitarla; no se muestra en la ficha." },
 };
 
 // Un nombre en inglés y uno en castellano para mostrar como ejemplo (todos los de COLUMNS se entienden).
