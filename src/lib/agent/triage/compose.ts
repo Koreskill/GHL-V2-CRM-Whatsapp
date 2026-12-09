@@ -61,7 +61,10 @@ export type ComposeResult = {
   disposition: Disposition;
   /** Texto final a enviar (redacción + fichas), o null si no hay nada que mandar. */
   text: string | null;
+  /** Propiedades PROPIAS mostradas: se registran en la oportunidad. */
   shownPropertyIds: string[];
+  /** Publicaciones de la red mostradas (ids de network_property_listings). No van a la oportunidad: son de otra inmobiliaria. */
+  shownNetworkListingIds: string[];
   classification: {
     intent: Intent;
     intentConfidence: number;
@@ -116,6 +119,9 @@ type Input = {
 // ─── Respuestas armadas por código ──────────────────────────────────────────
 // Se usan cuando el modelo no está o insiste en inventar. Todo lo que dicen es verdad por
 // construcción: si hablan de propiedades, son las que salieron de la base.
+
+const ownIds = (offered: { property: CatalogProperty }[]) => offered.filter((o) => !o.property.network).map((o) => o.property.id);
+const networkIds = (offered: { property: CatalogProperty }[]) => offered.filter((o) => o.property.network).map((o) => o.property.id);
 
 function deterministicReply(retrieval: Retrieval, channel: Channel, handoff: boolean): string {
   if (handoff) return "Recibimos tu mensaje. En breve te responde una persona del equipo.";
@@ -189,6 +195,7 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
     disposition: "error",
     text: null,
     shownPropertyIds: [],
+    shownNetworkListingIds: [],
     classification: null,
     routing: null,
     retrieval: null,
@@ -205,7 +212,7 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
 
   const [ctx, catalog] = await Promise.all([
     buildTriageContext({ organizationId, conversationId, channel, contactId, incomingText: text }),
-    input.catalog ? Promise.resolve(input.catalog) : loadOfferableCatalog(organizationId),
+    input.catalog ? Promise.resolve(input.catalog) : loadOfferableCatalog(organizationId, { network: config.tools.includes("buscar_en_red") }),
   ]);
 
   // ── 1. Jev clasifica ──
@@ -451,7 +458,8 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
       ...empty,
       disposition: routing.handoff ? "derivar" : "responder",
       text: det,
-      shownPropertyIds: routing.handoff ? [] : offeredForTurn.offered.map((o) => o.property.id),
+      shownPropertyIds: routing.handoff ? [] : ownIds(offeredForTurn.offered),
+      shownNetworkListingIds: routing.handoff ? [] : networkIds(offeredForTurn.offered),
       classification,
       routing,
       retrieval,
@@ -502,7 +510,8 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
       ...empty,
       disposition: routing.handoff ? "derivar" : "responder",
       text: det,
-      shownPropertyIds: routing.handoff ? [] : offeredForTurn.offered.map((o) => o.property.id),
+      shownPropertyIds: routing.handoff ? [] : ownIds(offeredForTurn.offered),
+      shownNetworkListingIds: routing.handoff ? [] : networkIds(offeredForTurn.offered),
       classification,
       routing,
       retrieval,
@@ -551,16 +560,21 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
   const visitRequested =
     !routing.handoff && (routing.route === "coordinar_visita" || classification.containsVisitRequest >= policy.visitThreshold);
   const visitRequest =
-    visitRequested && offeredForTurn.offered.length === 1
+    visitRequested && offeredForTurn.offered.length === 1 && !offeredForTurn.offered[0].property.network
       ? { propertyId: offeredForTurn.offered[0].property.id, note: `Lo que pidió el cliente: «${text.slice(0, 280)}»` }
       : null;
+  // Una propiedad de la red no se registra como visita propia: se avisa con quién hay que coordinar.
+  const networkVisit =
+    visitRequested && offeredForTurn.offered.length === 1 ? offeredForTurn.offered[0].property.network ?? null : null;
 
   const teamReason =
     // La oferta primero: es lo que más plata mueve y lo único que el bot no puede decidir.
     (makesOffer ? `Hizo una oferta: «${text.slice(0, 200)}». La decide el propietario.` : null) ??
     reply.handoff_reason ??
     (routing.route === "coordinar_visita" || classification.containsVisitRequest >= policy.visitThreshold
-      ? "Pidió visitar una propiedad: hay que coordinar día y hora"
+      ? networkVisit
+        ? `Pidió visitar una propiedad de la red (la comercializa ${networkVisit.ownerName}): hay que coordinar con esa inmobiliaria`
+        : "Pidió visitar una propiedad: hay que coordinar día y hora"
       : routing.route === "tasacion"
         ? "Pidió una tasación"
         : routing.route === "captacion_propietario"
@@ -574,7 +588,8 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
     notifyTeam,
     visitRequest,
     text: finalText || null,
-    shownPropertyIds: mustHandoff ? [] : selected.map((o) => o.property.id),
+    shownPropertyIds: mustHandoff ? [] : ownIds(selected),
+    shownNetworkListingIds: mustHandoff ? [] : networkIds(selected),
     classification,
     routing,
     retrieval,

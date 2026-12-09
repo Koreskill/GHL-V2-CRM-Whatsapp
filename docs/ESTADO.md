@@ -2,9 +2,30 @@
 
 Estado vivo del proyecto: un solo documento, se actualiza al cerrar cada tarea. Las reglas técnicas viven en [CLAUDE.md](../CLAUDE.md); los análisis largos, en [historial/](historial/).
 
-Última actualización: 2026-11-19 · Rama `feat/operacion-campanas-seguimientos` · PR #5 sin mergear.
+Última actualización: 2026-12-09 (tarde) · Rama local `oficina/cowin-despliegue` (sale de `feat/operacion-campanas-seguimientos`, PR #5) con los cambios del 09/12 commiteados, **sin push** · producción sigue en `main` `03112ab`.
 
-## Producción hoy (revisado 2026-11-19)
+## Producción hoy (revisado 2026-12-09)
+
+### Cambios del 09/12 en la base (T-20261209-0956, OK del CEO)
+- **Cartera movida:** las 75 propiedades de Ramirez Loy (`ramirezloy.com.ar`, todas disponibles, 75 con enlace y portada) pasaron de «Kore Inmobiliaria» a «Ramirez Loy Propiedades», junto con su hoja (`property_sync_configs`) y sus 2 publicaciones en borrador. En Kore quedan **44** pausadas: 43 de Juri y una cochera sin enlace (id 10, misma numeración que Juri). Kore ya no tiene hoja. Sin duplicados. Respaldo previo: `%TEMP%\pibe-pc-cowin-respaldo\2026-12-09-respaldo-cartera-kore.json`.
+- **WhatsApp de Kore en Borrador** (sigue prendido; el prompt viejo no se tocó, A-06 sigue pendiente). Quedó la versión 1 en `agent_config_versions`.
+- Instagram sigue **apagado** en Kore y en Ramirez Loy. Ramirez Loy no es miembro de ninguna red.
+- **La 0026 NO se aplicó y no se desplegó:** la app entra como `crm_app` (sin DDL) y el `SUPABASE_ACCESS_TOKEN` de la bóveda da 401. Además, en las sesiones de la oficina no se puede hacer push ni commit en `main`.
+- **Orden para desplegar:**
+  1. Correr `drizzle/manual_apply_0026.sql` en el SQL Editor de Supabase, con el rol dueño.
+  2. Push de la rama y merge del PR #5 a `main`; es un avance directo desde `03112ab`.
+  3. Dokploy (app «Cowin», `autoDeploy` con push a `main`) despliega solo, así que **el merge ya es el despliegue**. No mergear antes del paso 1.
+  4. Para volver atrás: redeploy de `03112ab` (despliegue `BA9dngXH0sqhhlSrfr-TQ`).
+- `typecheck`, `lint` y `build` limpios el 09/12.
+
+### Auditoría del 09/12 (antes de mover la cartera)
+Sigue en `main` (health sin migraciones, `/api/cron/jobs` 404) y la base **sigue sin la 0026**. Correcciones a lo del 19/11, detalle en [historial/2026-12-09-auditoria-optimizaciones.md](historial/2026-12-09-auditoria-optimizaciones.md):
+
+- El Instagram **conectado** es el de **Ramirez Loy Propiedades**: 168 conversaciones, con 92 entrantes y 205 respuestas a mano en 30 días. Esa inmobiliaria tenía **0 propiedades**: las 119 estaban en «Kore Inmobiliaria» (75 de Ramirez Loy y 44 de Juri). Las 94 conversaciones del 19/11 son de «Inmobiliaria Demo», cuyo Instagram está desconectado desde octubre.
+- Agente de Instagram configurado y **apagado** en Kore y en Ramirez Loy: modo borrador, búsqueda en la red, prompt propio.
+- Red: «Red de prueba (ejemplos)» con «Inmobiliaria Ejemplo» y Kore como miembros, y 10 propiedades «[EJEMPLO]». Los ids están en el informe, para borrarlas.
+
+### Revisado 2026-11-19
 
 `https://cowin.estudiantehibrido.com` corre **`main` (03112ab, catálogo #3)**: nada del PR #5 está desplegado (`/api/cron/jobs` da 404 y `/api/health` no informa migraciones). La base, en cambio, ya tiene las tablas de 0024/0025 (`jobs`, etiquetas, seguimientos) y **no** la 0026 (`message_derivations`). Datos de los últimos 30 días, solo conteos:
 
@@ -28,7 +49,7 @@ Lo que tiene que hacer el agente (pedido del 2026-11-19), contra lo que existe:
 |---|---|
 | Conocimiento de cada inmobiliaria: propiedades, estados, características, links y multimedia | **Hecho** (hoja → catálogo; el bot lo consulta y arma las fichas por código) |
 | Días disponibles para visitas | Hecho en código (agenda interna o Cal.com), **sin configurar** en producción |
-| Conocimiento de la red: propiedades compartidas | Modelo de datos listo, **sin pantalla ni datos** (auditoría H-01 a H-03; etapa 3) |
+| Conocimiento de la red: propiedades compartidas | **El bot busca en la red** (herramienta `buscar_en_red`, la cartera propia primero, la ficha dice quién la comercializa) y hay una pestaña Red en Propiedades: está en la rama, **sin desplegar**. Falta compartir y retirar desde la pantalla, la propagación y el aviso a la dueña (H-01 a H-03) |
 | WhatsApp del corredor a cargo de cada propiedad, y avisarle | **Falta** (etapa 3: responsable por propiedad, reglas de aviso, plantilla de utilidad) |
 | Entradas de Zonaprop, Argenprop, KiteProp y carteles | **Falta** el origen (`lead_source`) y el reconocimiento por código o enlace de portal (etapa 2). Los anuncios de Meta ya se detectan |
 | Etiquetar canal de contacto, interés y % de compatibilidad | Interés y compatibilidad **hechos** (se ven en la bandeja). Falta el origen por portal o cartel (etapa 2) |
@@ -62,8 +83,29 @@ El procedimiento completo, con responsables y criterios de cierre, está en [his
 - **2026-11-19 — Copia propia de los adjuntos:** cada mensaje con adjuntos encola `media_store`, que los copia a Storage al llegar. El CRM y las lecturas de IA leen de ahí primero. Anonimizar borra la copia. Verificado con `typecheck`, `lint` y `build`; sin probar contra Storage ni Zernio reales.
 - **2026-11-19 — Fase 2 del lanzamiento:** una hoja sin ningún `property_id` ya no pausa la cartera (abre el incidente `hoja-sin-filas`). Con cuenta de servicio se lee la pestaña del `gid` y todas las columnas (antes primera pestaña y `A:Z`). `media_store` no sube nada si la inmobiliaria quedó eliminada. El agente no atiende pedidos fuera del rubro, y hay un escenario `fuera_de_rubro` en el Laboratorio. Verificado con `typecheck`, `lint` y `build`. **Sin probar:** hoja con solo el encabezado, lectura con cuenta de servicio y escenario del Laboratorio.
 - **2026-11-19 — Documentos ordenados:** los 5 análisis con fecha pasaron a `docs/historial/`, con sus enlaces corregidos.
+- **2026-12-09 — Auditoría de optimizaciones y red en el bot** → [historial/2026-12-09-auditoria-optimizaciones.md](historial/2026-12-09-auditoria-optimizaciones.md) (15 hallazgos).
+  - En la rama, sin commit:
+    - el bot ofrece propiedades de la red si el canal tiene «Buscar en la red»;
+    - pestaña Red en Propiedades;
+    - el Laboratorio elige el canal;
+    - Configuración ya no borra las herramientas al guardar;
+    - un canal sin herramientas configuradas ya no recibe todas.
+  - En la base: el agente de Instagram está configurado y apagado, y están cargados la red y los ejemplos.
+  - El Laboratorio con canal Instagram dio 6 conversaciones; recomendó la red cuando correspondía (corrida `9c90c54f…`).
+  - Verificado con `typecheck` y `eslint`.
 
 ## Pendiente
+
+**Del 09/12** (orden por impacto; detalle en el informe):
+- [x] Cartera de Ramirez Loy en su inmobiliaria (A-01): 75 movidas el 09/12, con su hoja.
+- [x] Commit de los cambios del 09/12 en `oficina/cowin-despliegue` (local).
+- [ ] Aplicar la 0026 (rol dueño) y después push + merge del PR #5 a `main` (A-02). En ese orden: el merge despliega solo.
+- [ ] Después del despliegue: `/api/health` 200, abrir la bandeja y ver la pestaña Propiedades → Red.
+- [ ] ¿Las 44 de Juri van a una inmobiliaria propia? Hoy quedan en Kore, pausadas y sin hoja.
+- [ ] Búsqueda tomada como referencia: «Fisherton, 3 dormitorios, hasta 260 mil» omitió la propiedad propia (A-05). Arreglar y correr `npm test`.
+- [ ] Prompt de WhatsApp de Kore: reemplazarlo antes de reconectar WhatsApp (A-06). Ya está en Borrador (A-08, 09/12).
+- [ ] Ficha de la red con enlace y foto (A-10) y propagación (H-02).
+- [ ] Borrar la red de prueba y los ejemplos cuando no sirvan (SQL en el informe, §5). Nunca sumar Ramirez Loy a esa red.
 
 **Pruebas manuales de la Fase 2** (código listo, sin probar):
 - [ ] Sincronizar una hoja con solo el encabezado: 0 pausadas y el incidente `hoja-sin-filas`.
@@ -95,6 +137,9 @@ El procedimiento completo, con responsables y criterios de cierre, está en [his
 - Forma de trabajo: Ponytail activo (el cambio más chico que resuelve todo). Sin tests nuevos salvo pedido; se verifica con `typecheck`, `lint` y `build`.
 
 ## Preguntas abiertas
+
+- ¿Qué inmobiliaria es «Cowin» en la base: Kore (catálogo) o Ramirez Loy (Instagram)? ¿Las 43 de Juri van en una inmobiliaria propia dentro de la red?
+- ¿Se anonimiza «Inmobiliaria Demo» (94 conversaciones viejas de Instagram)?
 
 - ¿Cuánto tiempo guarda Meta un adjunto entrante? El OpenAPI de Zernio dice "un plazo limitado" sin número. La copia se hace en segundos; los reintentos cubren ~8 minutos.
 - Supabase: ¿plan Pro para tener staging o un proyecto aparte?

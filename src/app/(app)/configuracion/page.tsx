@@ -20,6 +20,7 @@ import { agentConfigs, channelAccounts } from "@/db/schema";
 import { requireRole } from "@/lib/auth";
 import { DEFAULT_MODEL, DEFAULT_REPLY_DELAY_SECONDS, DEFAULT_SYSTEM_PROMPT, mergeAgentConfig } from "@/lib/agent/config";
 import { DEFAULT_FIRST_STEPS, MAX_FIRST_STEPS, MAX_STEP_CHARS, parseFirstReplies } from "@/lib/agent/first-replies";
+import { DEFAULT_TOOLS, TOOL_LABELS, TOOL_NAMES } from "@/lib/agent/tools";
 import { cn } from "@/lib/utils";
 import { saveAgentConfig, savePipelineColors } from "./actions";
 
@@ -237,6 +238,30 @@ export default async function ConfiguracionPage({ searchParams }: PageProps<"/co
                 alguien, un asunto delicado o poca certeza, prepara un borrador y pausa la IA en esa
                 conversación en vez de responder. El umbral se ajusta más abajo.
               </p>
+            </div>
+          </div>
+
+          {/* Sin estas casillas, cada guardado escribía enabled_tools = [] y apagaba las herramientas del canal.
+              handoff_to_human no se muestra: desde la Fase 12 la derivación la decide el clasificador, no esta casilla. */}
+          <div className="p-6">
+            <p className="text-[15px] font-semibold text-ink">Herramientas</p>
+            <input type="hidden" name="tools" value="handoff_to_human" />
+            <div className="mt-3 flex flex-col gap-2">
+              {TOOL_NAMES.filter((t) => t !== "handoff_to_human").map((t) => (
+                <label key={t} className="flex items-start gap-2.5 text-[13px]">
+                  <input
+                    type="checkbox"
+                    name="tools"
+                    value={t}
+                    defaultChecked={((row?.enabledTools ?? ("tools" in inherited ? inherited.tools : DEFAULT_TOOLS)) as readonly string[]).includes(t)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="block font-medium text-ink">{TOOL_LABELS[t].label}</span>
+                    <span className="block text-[12px] text-muted">{TOOL_LABELS[t].description}</span>
+                  </span>
+                </label>
+              ))}
             </div>
           </div>
 

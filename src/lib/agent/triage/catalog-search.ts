@@ -2,6 +2,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { properties } from "@/db/schema";
 import { mediaFromDescription } from "@/lib/properties/media";
+import { listNetworkOffers } from "@/lib/properties/queries";
 
 /**
  * Búsqueda en el catálogo de la inmobiliaria.
@@ -46,6 +47,11 @@ export type CatalogProperty = {
   sourceUrl: string | null;
   mapUrl: string | null;
   features: Record<string, unknown>;
+  /**
+   * Solo en propiedades de la red (herramienta `buscar_en_red`). `id` es entonces el id de la PUBLICACIÓN,
+   * no de una propiedad propia: no se registra en oportunidades ni visitas (cruzaría inmobiliarias).
+   */
+  network?: { ownerName: string; networkName: string } | null;
 };
 
 // Solo se ofrece lo que se puede ofrecer. Una vendida o alquilada no es una opción, y
@@ -431,8 +437,10 @@ export function searchCatalog(criteria: SearchCriteria, catalog: CatalogProperty
   const kept: SearchHit[] = scored
     .filter((h) => !h.excluded)
     .map((h) => ({ property: h.property, score: h.score, alternativa: h.alternativa, motivo: h.motivo }));
-  const exact = kept.filter((h) => !h.alternativa).sort((a, b) => b.score - a.score);
-  const alternatives = kept.filter((h) => h.alternativa).sort((a, b) => b.score - a.score);
+  // La cartera propia va primero; la red completa lo que falta.
+  const ownFirst = (a: SearchHit, b: SearchHit) => Number(Boolean(a.property.network)) - Number(Boolean(b.property.network)) || b.score - a.score;
+  const exact = kept.filter((h) => !h.alternativa).sort(ownFirst);
+  const alternatives = kept.filter((h) => h.alternativa).sort(ownFirst);
 
   // Si hay coincidencias exactas, se muestran SOLO esas. Las alternativas aparecen únicamente
   // cuando no hay nada exacto: si no, a quien pidió Pichincha se le mezcla un penthouse de otra
@@ -448,7 +456,49 @@ export function searchCatalog(criteria: SearchCriteria, catalog: CatalogProperty
 // ─── Carga desde la base ────────────────────────────────────────────────────
 
 /** Catálogo ofrecible de UNA inmobiliaria. Nunca mezcla carteras. */
-export async function loadOfferableCatalog(orgId: string): Promise<CatalogProperty[]> {
+export async function loadOfferableCatalog(orgId: string, opts: { network?: boolean } = {}): Promise<CatalogProperty[]> {
+  const [own, network] = await Promise.all([loadOwnCatalog(orgId), opts.network ? loadNetworkCatalog(orgId) : []]);
+  return [...own, ...network];
+}
+
+/** Publicaciones de la red como propiedades ofrecibles. Solo lo que la proyección comparte: sin dirección ni notas. */
+async function loadNetworkCatalog(orgId: string): Promise<CatalogProperty[]> {
+  const offers = await listNetworkOffers(orgId);
+  return offers.map((o) => {
+    const photos = o.photos.filter((u) => /^https:\/\//i.test(u));
+    const link = o.presentationLink && /^https:\/\//i.test(o.presentationLink) ? o.presentationLink : null;
+    return {
+      id: o.id,
+      externalId: null,
+      title: o.title,
+      operation: o.operation,
+      propertyType: o.propertyType,
+      status: o.availability,
+      price: o.price === null ? null : Number(o.price),
+      currency: o.currency,
+      zone: o.zone,
+      city: o.city,
+      addressPublic: null,
+      bedrooms: o.bedrooms,
+      bathrooms: o.bathrooms,
+      parking: null,
+      areaM2: o.areaM2 === null ? null : Number(o.areaM2),
+      areaCoveredM2: null,
+      amenities: [],
+      description: o.commercialDescription,
+      coverUrl: photos[0] ?? null,
+      galleryUrls: photos.slice(1),
+      videoUrl: null,
+      tour360Url: null,
+      sourceUrl: link,
+      mapUrl: null,
+      features: o.features,
+      network: { ownerName: o.ownerName, networkName: o.networkName },
+    };
+  });
+}
+
+async function loadOwnCatalog(orgId: string): Promise<CatalogProperty[]> {
   const rows = await getDb()
     .select({
       id: properties.id,

@@ -2,7 +2,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { getDb, type DbExecutor } from "@/db";
 import { agentConfigs, type Channel } from "@/db/schema";
 import { activeFirstReplies, type FirstRepliesConfig } from "./first-replies";
-import { TOOL_NAMES, type ToolName } from "./tools";
+import { DEFAULT_TOOLS, TOOL_NAMES, type ToolName } from "./tools";
 
 export const DEFAULT_SYSTEM_PROMPT = `Sos el asistente comercial del negocio y respondés mensajes de clientes potenciales.
 - Respondé en español rioplatense, con mensajes cortos (1 a 3 oraciones), claros y amables.
@@ -49,7 +49,7 @@ export function mergeAgentConfig(channelRow: Row | undefined, globalRow: Row | u
     const hasValue = Array.isArray(v) ? true : typeof v === "string" ? v.trim() !== "" : v != null;
     return hasValue ? v : globalRow?.[key];
   };
-  const tools = (pick("enabledTools") as string[] | null | undefined) ?? [...TOOL_NAMES];
+  const tools = (pick("enabledTools") as string[] | null | undefined) ?? [...DEFAULT_TOOLS];
   return {
     enabled: channelRow?.enabled ?? false,
     systemPrompt: (pick("systemPrompt") as string | null | undefined)?.trim() || DEFAULT_SYSTEM_PROMPT,

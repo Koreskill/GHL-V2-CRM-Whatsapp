@@ -1,6 +1,7 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { getDb } from "@/db";
-import { networkMembers, networkPropertyListings, properties } from "@/db/schema";
+import { networkMembers, networkPropertyListings, networks, organizations, properties } from "@/db/schema";
 
 type PropertyInsert = typeof properties.$inferInsert;
 export type Property = typeof properties.$inferSelect;
@@ -158,6 +159,47 @@ export async function unpublishFromNetwork(orgId: string, propertyId: string, ne
         eq(networkPropertyListings.ownerOrganizationId, orgId),
       ),
     );
+}
+
+export type NetworkOffer = NetworkListing & {
+  /** Título comercial de la propiedad de origen (la proyección no lo copia). */
+  title: string | null;
+  ownerName: string;
+  networkName: string;
+};
+
+/**
+ * Lo que una inmobiliaria puede OFRECER de la red: publicaciones de OTRAS inmobiliarias, en redes donde
+ * las dos son miembros activos, con la dueña activa y la propiedad disponible o reservada. La usan la
+ * pestaña Red de Propiedades y el bot (herramienta `buscar_en_red`). Lleva el nombre de la dueña: sin
+ * eso el asesor no sabe con quién coordinar (auditoría H-03).
+ */
+export async function listNetworkOffers(orgId: string, limit = 300): Promise<NetworkOffer[]> {
+  const me = alias(networkMembers, "me");
+  const owner = alias(networkMembers, "owner");
+  const offerable = ["disponible", "reservada"];
+  const rows = await getDb()
+    .select({ listing: networkPropertyListings, title: properties.title, ownerName: organizations.name, networkName: networks.name })
+    .from(networkPropertyListings)
+    .innerJoin(networks, and(eq(networks.id, networkPropertyListings.networkId), eq(networks.status, "activa")))
+    .innerJoin(me, and(eq(me.networkId, networkPropertyListings.networkId), eq(me.organizationId, orgId), eq(me.status, "activa")))
+    .innerJoin(
+      owner,
+      and(eq(owner.networkId, networkPropertyListings.networkId), eq(owner.organizationId, networkPropertyListings.ownerOrganizationId), eq(owner.status, "activa")),
+    )
+    .innerJoin(organizations, and(eq(organizations.id, networkPropertyListings.ownerOrganizationId), eq(organizations.status, "activa")))
+    .innerJoin(properties, and(eq(properties.id, networkPropertyListings.propertyId), eq(properties.organizationId, networkPropertyListings.ownerOrganizationId)))
+    .where(
+      and(
+        eq(networkPropertyListings.status, "publicada"),
+        inArray(networkPropertyListings.availability, offerable),
+        inArray(properties.status, offerable as Property["status"][]),
+        ne(networkPropertyListings.ownerOrganizationId, orgId),
+      ),
+    )
+    .orderBy(desc(networkPropertyListings.publishedAt))
+    .limit(limit);
+  return rows.map((r) => ({ ...r.listing, title: r.title, ownerName: r.ownerName, networkName: r.networkName }));
 }
 
 // Catálogo de red visible para una inmobiliaria: las publicaciones activas de las redes donde

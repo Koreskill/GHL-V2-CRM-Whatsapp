@@ -43,7 +43,15 @@ export default async function LaboratorioPage({ searchParams }: PageProps<"/labo
               </label>
             ))}
           </div>
-          <p className="mt-3 text-[12.5px] text-muted">Usa modelos reales (consume crédito de IA) y el catálogo actual de tu inmobiliaria.</p>
+          <label className="mt-4 flex items-center gap-2 text-[13px] text-ink">
+            Canal que se simula
+            <select name="channel" defaultValue="whatsapp" className="h-9 rounded-lg border border-line bg-field px-2 text-[13px] text-ink focus:border-primary focus:outline-none">
+              <option value="whatsapp">WhatsApp</option>
+              <option value="instagram">Instagram</option>
+              <option value="facebook">Messenger</option>
+            </select>
+          </label>
+          <p className="mt-3 text-[12.5px] text-muted">Usa modelos reales (consume crédito de IA), el agente de ese canal (prompt y herramientas) y el catálogo actual de tu inmobiliaria.</p>
           <div className="mt-3">
             <Button type="submit">Ejecutar</Button>
           </div>
