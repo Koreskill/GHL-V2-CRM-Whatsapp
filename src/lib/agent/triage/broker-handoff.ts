@@ -91,17 +91,24 @@ export function visitAcceptance<P extends Offerable>(input: {
   return { property, already, reply: already ? HANDOFF_ALREADY : HANDOFF_CONFIRMATION };
 }
 
-/** La respuesta lleva la ficha de UNA propiedad propia todavía sin derivar y no habla ya de visitas: se ofrece. */
+/**
+ * La respuesta lleva la ficha de UNA propiedad propia todavía sin derivar y no habla ya de visitas: se ofrece. Una
+ * sola vez por propiedad: si ya se le ofreció (y dijo que no, o preguntó otra cosa), no se repite en cada respuesta.
+ */
 export function shouldOfferVisit(input: {
   selected: Offerable[];
   derived: ReadonlySet<string>;
   visitRequested: boolean;
   replyText: string;
+  /** Mensajes anteriores del bot en el hilo. */
+  previousBotMessages: string[];
 }): boolean {
   const [only] = input.selected;
-  return (
-    input.selected.length === 1 && !only.network && !input.derived.has(only.id) && !input.visitRequested && !mentionsVisit(input.replyText)
+  if (input.selected.length !== 1 || only.network || input.derived.has(only.id) || input.visitRequested || mentionsVisit(input.replyText)) return false;
+  const offeredBefore = input.previousBotMessages.some(
+    (m) => m.includes(VISIT_OFFER) && ((only.sourceUrl && m.includes(only.sourceUrl)) || (only.title && m.includes(only.title))),
   );
+  return !offeredBefore;
 }
 
 // ─── Corredor a cargo ───────────────────────────────────────────────────────

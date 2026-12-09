@@ -110,7 +110,12 @@ Lo que no hacés
 - **Sin migración:** todo va en `metadata` (jsonb) de `properties`, `organizations` y `conversations`.
 - **No se usó `message_derivations` (0026):** guarda lo que un modelo leyó de un audio o una imagen, es única por mensaje y la bandeja la muestra como lectura de ese mensaje. Una derivación al corredor ahí aparecería en el chat como transcripción del «sí».
 
-## Cambios que afectan a todos los canales
+## Cambios que afectan a todos los canales e inmobiliarias
+
+Valen apenas se despliega, para toda inmobiliaria con el agente prendido, no solo para Cowin:
+
+- La oferta de visita al final de la ficha de una propiedad propia. Sale una sola vez por propiedad.
+- La respuesta fija al «sí» y la marca de derivación. Sin corredor ni respaldo cargado, la campanita dice «avisale vos».
 
 - La ruta «Coordinar visita» ya no pide días ni horarios: dice que un agente se va a poner en contacto. Vale también para Instagram, que hoy está apagado.
 - Dos reglas nuevas en las reglas base:
@@ -138,3 +143,5 @@ Lo que no hacés
 - En **Borrador** no se deriva nada solo. La persona que manda el borrador tiene que avisarle al corredor.
 - El corredor que escribe queda como un contacto más en la bandeja (no se lo cuenta aparte como interno).
 - Reintentos del aviso: si falla, queda en la campanita y en Incidentes para hacerlo a mano.
+- La marca se escribe aunque el aviso no salga (sin número, sin cuenta, sin plantilla o con error), así esa visita no se deriva dos veces. Si después se carga el corredor, a esa conversación no se le vuelve a avisar: lo hace una persona desde la campanita.
+- El historial que recibe el corredor tiene los últimos 120 mensajes del hilo.

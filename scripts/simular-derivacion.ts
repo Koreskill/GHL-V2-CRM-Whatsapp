@@ -118,7 +118,7 @@ assert.equal(r1.offered[0].property.id, casa.id);
 const modelText1 = "¡Hola! Sí, sigue disponible. Te paso la ficha:";
 const selected1 = r1.offered.map((o) => o.property);
 const derived1 = new Set(derivedPropertyIds(conversationMetadata));
-const offer1 = shouldOfferVisit({ selected: selected1, derived: derived1, visitRequested: false, replyText: modelText1 });
+const offer1 = shouldOfferVisit({ selected: selected1, derived: derived1, visitRequested: false, replyText: modelText1, previousBotMessages: [] });
 const reply1 = withVisitOffer([modelText1, renderCards(selected1, "whatsapp")].join("\n\n"), offer1);
 say("asistente", reply1, 1);
 shownIds.push(casa.id);
@@ -127,6 +127,12 @@ assert.ok(reply1.includes("USD 399.000"), "1) manda el precio");
 assert.ok(reply1.includes("Funes Hills, Funes"), "1) manda la ubicación");
 assert.ok(reply1.includes("2 dormitorios"), "1) manda los dormitorios");
 assert.ok(reply1.trim().endsWith(VISIT_OFFER), "2) ofrece la visita");
+// Si pregunta otra cosa y la ficha vuelve a salir, la oferta no se repite.
+assert.equal(
+  shouldOfferVisit({ selected: selected1, derived: derived1, visitRequested: false, replyText: "No figura que tenga pileta propia. Te paso la ficha:", previousBotMessages: [reply1] }),
+  false,
+  "2) la oferta sale una sola vez por propiedad",
+);
 
 // ── Turno 2: dice que sí ──
 const q2 = "Sí, dale!";
@@ -171,7 +177,7 @@ console.log(`\n═══ conversations.metadata ═══\n${JSON.stringify(conv
 
 // ── Después: no insiste con esa visita ──
 const derived = new Set(derivedPropertyIds(conversationMetadata));
-const again = shouldOfferVisit({ selected: [casa], derived, visitRequested: false, replyText: "Te paso de nuevo la ficha:" });
+const again = shouldOfferVisit({ selected: [casa], derived, visitRequested: false, replyText: "Te paso de nuevo la ficha:", previousBotMessages: [] });
 assert.equal(again, false, "5) no vuelve a ofrecer la visita derivada");
 const twice = visitAcceptance({ text: "Sí", lastBotMessage: reply1, offered: [casa], derived });
 assert.ok(twice && twice.already && twice.reply === HANDOFF_ALREADY, "5) un segundo «sí» no deriva otra vez");

@@ -615,7 +615,13 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
   // Con la ficha de UNA propiedad propia, el mensaje termina ofreciendo la visita (la agrega el código: así el «sí»
   // siguiente se reconoce sin depender del modelo). No se ofrece si ya está derivada, si ya la está pidiendo o si el
   // texto ya habla de visitas.
-  const offerVisit = shouldOfferVisit({ selected: selected.map((o) => o.property), derived, visitRequested, replyText: reply.reply_text });
+  const offerVisit = shouldOfferVisit({
+    selected: selected.map((o) => o.property),
+    derived,
+    visitRequested,
+    replyText: reply.reply_text,
+    previousBotMessages: ctx.historial.filter((m) => m.de === "inmobiliaria").map((m) => m.texto),
+  });
   const finalText = withVisitOffer([reply.reply_text, cards].filter((part) => part && part.trim()).join("\n\n"), offerVisit);
   // Una propiedad de la red no se registra como visita propia: se avisa con quién hay que coordinar.
   const networkVisit =

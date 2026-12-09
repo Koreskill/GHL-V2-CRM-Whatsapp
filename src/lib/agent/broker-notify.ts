@@ -1,4 +1,4 @@
-import { and, asc, eq, ne, sql } from "drizzle-orm";
+import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { channelAccounts, contacts, conversations, messages, organizations, properties } from "@/db/schema";
 import { deliverMessage } from "@/lib/inbox/deliver";
@@ -42,7 +42,8 @@ import {
 
 type Db = ReturnType<typeof getDb>;
 
-const HISTORY_MAX = 300;
+// Los últimos 120 mensajes: alcanzan para cualquier consulta y no le llegan al corredor 15 mensajes seguidos.
+const HISTORY_MAX = 120;
 
 /** Historial completo del hilo, con lo que se leyó de audios e imágenes. */
 async function loadHistory(db: Db, organizationId: string, conversationId: string): Promise<HistoryLine[]> {
@@ -50,8 +51,9 @@ async function loadHistory(db: Db, organizationId: string, conversationId: strin
     .select({ id: messages.id, direction: messages.direction, body: messages.body, type: messages.type, sentAt: messages.sentAt, rawPayload: messages.rawPayload })
     .from(messages)
     .where(and(eq(messages.conversationId, conversationId), eq(messages.organizationId, organizationId), ne(messages.status, "failed")))
-    .orderBy(asc(messages.sentAt))
-    .limit(HISTORY_MAX);
+    .orderBy(desc(messages.sentAt))
+    .limit(HISTORY_MAX)
+    .then((r) => r.reverse());
   const derived = await loadDerivations(organizationId, rows.filter((r) => !r.body?.trim()).map((r) => r.id)).catch(() => new Map());
   return rows.map((r) => {
     const read = derived.get(r.id);

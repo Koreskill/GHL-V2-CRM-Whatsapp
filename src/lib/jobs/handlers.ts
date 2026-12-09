@@ -17,8 +17,14 @@ export async function handleTriage(job: Job): Promise<HandlerResult> {
 
   // Un corredor (número cargado en una propiedad o de respaldo) no es un contacto: el bot no le contesta. Si tenía
   // avisos de visita por plantilla esperando, ahora que escribió (ventana abierta) se le manda cada historial.
-  const { handleBrokerInbound } = await import("@/lib/agent/broker-notify");
-  if (await handleBrokerInbound(job.organizationId, conversationId)) return { outcome: "done", result: { status: "skipped", reason: "corredor" } };
+  // Si este control falla, se sigue con el triaje normal: nunca puede dejar sin respuesta a los contactos.
+  try {
+    const { handleBrokerInbound } = await import("@/lib/agent/broker-notify");
+    if (await handleBrokerInbound(job.organizationId, conversationId)) return { outcome: "done", result: { status: "skipped", reason: "corredor" } };
+  } catch (err) {
+    const { reportIncident } = await import("@/lib/incidents/report");
+    await reportIncident({ organizationId: job.organizationId, module: "agente", key: "corredor-entrante", message: "No se pudo revisar si el mensaje era de un corredor", detail: err, severity: "advertencia" });
+  }
 
   // Una baja no se le pasa al modelo: se confirma con un texto fijo y no se gasta un token.
   const [msg] = await getDb()
