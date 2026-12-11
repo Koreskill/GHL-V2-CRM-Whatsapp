@@ -514,6 +514,16 @@ async function SimilarSettingsCard({ orgId, saved }: { orgId: string; saved: boo
             <input name="umbral" type="number" min={0} max={100} defaultValue={settings.threshold} className={settingsField} />
           </label>
         </div>
+        <label className="flex items-start gap-2.5 text-[13px]">
+          <input type="checkbox" name="otrosTipos" defaultChecked={settings.otherTypes} className="mt-0.5" />
+          <span>
+            <span className="block font-medium text-ink">Si no hay del tipo pedido, ofrecer otros tipos de la misma operación</span>
+            <span className="block text-[12px] text-muted">
+              Sin coincidencia ni parecidas, el agente dice lo que buscó («Casas en alquiler no tengo ahora»), manda hasta 3 de
+              otro tipo en esa operación y, si tampoco hay, nombra lo que sí tenés.
+            </span>
+          </span>
+        </label>
         <label className="flex flex-col gap-1 text-[12.5px] text-muted">
           Zonas vecinas: una zona por renglón, «Zona: vecina, vecina». Si un nombre está en dos localidades, va con la localidad
           entre paréntesis, como «Centro (Rosario)».

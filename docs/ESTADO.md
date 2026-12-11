@@ -2,7 +2,16 @@
 
 Estado vivo del proyecto: un solo documento, se actualiza al cerrar cada tarea. Las reglas técnicas viven en [CLAUDE.md](../CLAUDE.md); los análisis largos, en [historial/](historial/).
 
-Última actualización: 2026-12-11 · Rama `oficina/cowin-parecidas` (sale de `main` `b470df8`, con el PR #7 de la etapa e1): propiedades parecidas con porcentaje y ajustes en la charla. Sin migración. El merge a `main` despliega (Dokploy).
+Última actualización: 2026-12-11 · Rama `oficina/cowin-otros-tipos` (sale de `main` `2f44133`, con el PR #8 de parecidas): sin coincidencia ni parecidas, el bot dice lo que buscó y ofrece otros tipos de la misma operación. Sin migración. El merge a `main` despliega (Dokploy).
+
+## Cambios del 11/12 (T-20261211-1831: otros tipos de la misma operación)
+Origen: «Que casas en alquiler tenes disponibles?» en Cowin recibió el fijo «No tengo algo parecido ahora. ¿Probamos con otra zona o presupuesto?» (diagnóstico T-20261211-1835: ninguna casa en alquiler y todo a 0 % con un solo dato).
+- Sin coincidencia ni parecidas (`planOtherTypes` en `similar.ts`), el bot dice lo buscado en palabras («Casas en alquiler no tengo ahora»), manda hasta 3 de la misma operación sin filtrar por tipo (`searchCatalog` y `renderCards`) y cierra preguntando por lo que hay («¿Te sirve un departamento o buscás casa en venta?»). Lo de la otra operación solo si existe; zona o presupuesto solo si la persona los dio.
+- Si tampoco hay de esa operación, nombra lo que sí hay, contado del catálogo («Tengo casas, terrenos y departamentos en venta»). Sin frase genérica.
+- Las fichas van sin porcentaje y quedan como mostradas (`SimilarPlan.offered`). No siguen como búsqueda de parecidas: «ver más» después va por el flujo normal.
+- Configuración → Agente general → «Propiedades parecidas»: casilla «Si no hay del tipo pedido, ofrecer otros tipos de la misma operación», en `organizations.metadata.parecidas.otrosTipos`. Sin guardar = prendida; apagada vuelve al fijo anterior.
+- Laboratorio: escenario `otros_tipos_alquiler` (las casas en alquiler se sacan solo de la copia del catálogo de la corrida) y `parecidas_nada` acepta la respuesta nueva.
+- **Riesgo:** en Cowin, 5 de los 6 alquileres de la red son de Inmobiliaria Ejemplo `[EJEMPLO]` y el WhatsApp está en Automático. Mientras sigan en la red, «casas en alquiler» va a mostrar esas fichas de prueba a clientes reales. Sin tocar código, se evita apagando la casilla en Cowin.
 
 ## Cambios del 11/12 (T-20261211-0108, etapa e2 de Cowin: parecidas)
 Detalle, borrador de zonas vecinas y ejemplos: [historial/2026-12-11-cowin-parecidas.md](historial/2026-12-11-cowin-parecidas.md).

@@ -198,6 +198,7 @@ async function runScenario(orgId: string, scenario: LabScenario, channel: Channe
       catalog = catalog.map((p) => (p.id === target.id ? { ...p, status: "reservada" } : p));
       fill = (s) => s.replaceAll("{titulo}", target.title!.trim());
     }
+    if (scenario.prepare === "sin_casas_alquiler") catalog = catalog.filter((p) => !(p.operation === "alquiler" && p.propertyType === "casa"));
     const shownBefore = new Set<string>();
 
     for (const [idx, rawTurn] of scenario.turns.slice(0, MAX_TURNS_PER_SCENARIO).entries()) {
