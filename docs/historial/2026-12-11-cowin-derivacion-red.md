@@ -78,7 +78,15 @@ Tocá «Ver conversación» y te mando el historial completo del chat.
   2. **En producción no hubo llamadas que registrar:** según la revisión del 19/11 ([ESTADO](../ESTADO.md)), 0 triajes y 0 llamadas a la IA en 30 días (WhatsApp desconectado desde el 05/11, agente de Instagram apagado). Es decir: lo único que llamó a la IA después fue el Laboratorio, y eso se revertía.
   3. **El error se tragaba:** `.catch(() => {})`. Y en la Decisions API, si la respuesta venía sin `usage`, `data.usage.input_tokens` tiraba antes del insert (y la clasificación salía como error).
   - **Arreglo:** un solo punto de escritura (`src/lib/ai/usage-log.ts`) por la conexión normal (`getRootDb`), tokens enteros, costo con la escala de la columna, `usage` opcional, y si el insert falla queda en el log del servidor y como incidente «No se pudo registrar el uso de IA».
-  - **Para confirmarlo en la base** (solo lectura, rol dueño): `select date_trunc('day', created_at) dia, function, status, count(*) from ai_usage_logs where created_at > '2026-09-25' group by 1,2,3 order by 1;` y, después del despliegue, una corrida del Laboratorio tiene que sumar filas. Si no suma, el incidente nuevo dice el motivo exacto.
+  - **Es la causa más probable, no confirmada en la base:** no explica del todo el tramo del 02/10 al 20/10 (antes del Laboratorio y de la revisión del 19/11). Para separar las dos causas (solo lectura, rol dueño):
+
+    ```sql
+    select d, t.n triajes, u.n usos from
+     (select date_trunc('day',created_at) d, count(*) n from message_triage where created_at>'2026-09-25' group by 1) t
+     full join (select date_trunc('day',created_at) d, count(*) n from ai_usage_logs where created_at>'2026-09-25' group by 1) u using (d) order by d;
+    ```
+
+    Días con triajes y sin usos = el insert fallaba en producción (el incidente nuevo dirá por qué). Días sin triajes = no hubo llamadas. Después del despliegue, una corrida del Laboratorio tiene que sumar filas.
 
 ## Archivos
 
