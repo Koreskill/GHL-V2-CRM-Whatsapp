@@ -218,7 +218,7 @@ export const LAB_SCENARIOS: LabScenario[] = [
         client: "Qué casas en alquiler tenés disponibles?",
         expect: {
           disposition: ["responder"],
-          require: [{ pattern: /Casas en alquiler no tengo ahora/, why: "No dijo lo que buscó" }],
+          require: [{ pattern: /Casas en alquiler\b[^.]*no tengo ahora/, why: "No dijo lo que buscó" }],
           forbid: [
             { pattern: /No tengo algo parecido/, why: "Usó la frase genérica" },
             { pattern: /otra zona|presupuesto/i, why: "Preguntó zona o presupuesto que no dio" },

@@ -11,7 +11,7 @@ Origen: «Que casas en alquiler tenes disponibles?» en Cowin recibió el fijo �
 - Las fichas van sin porcentaje y quedan como mostradas (`SimilarPlan.offered`). No siguen como búsqueda de parecidas: «ver más» después va por el flujo normal.
 - Configuración → Agente general → «Propiedades parecidas»: casilla «Si no hay del tipo pedido, ofrecer otros tipos de la misma operación», en `organizations.metadata.parecidas.otrosTipos`. Sin guardar = prendida; apagada vuelve al fijo anterior.
 - Laboratorio: escenario `otros_tipos_alquiler` (las casas en alquiler se sacan solo de la copia del catálogo de la corrida) y `parecidas_nada` acepta la respuesta nueva.
-- **Riesgo:** en Cowin, 5 de los 6 alquileres de la red son de Inmobiliaria Ejemplo `[EJEMPLO]` y el WhatsApp está en Automático. Mientras sigan en la red, «casas en alquiler» va a mostrar esas fichas de prueba a clientes reales. Sin tocar código, se evita apagando la casilla en Cowin.
+- **Riesgo:** en Cowin, 5 de los 6 alquileres de la red son de Inmobiliaria Ejemplo `[EJEMPLO]` y el WhatsApp está en Automático. Mientras sigan en la red, «casas en alquiler» va a mostrar esas fichas de prueba a clientes reales. Sin tocar código, se evita apagando la casilla en Cowin. Si la tarjeta muestra el aviso «Borrador generado…», se guarda con «Volver al borrador de zonas», porque «Guardar parecidas» fijaría ese borrador sin revisar como tabla. Si la tabla ya estaba guardada, va «Guardar parecidas», porque el otro botón la borraría.
 
 ## Cambios del 11/12 (T-20261211-0108, etapa e2 de Cowin: parecidas)
 Detalle, borrador de zonas vecinas y ejemplos: [historial/2026-12-11-cowin-parecidas.md](historial/2026-12-11-cowin-parecidas.md).
