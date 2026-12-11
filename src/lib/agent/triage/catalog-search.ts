@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, notInArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { properties } from "@/db/schema";
 import { mediaFromDescription } from "@/lib/properties/media";
@@ -453,6 +453,417 @@ export function searchCatalog(criteria: SearchCriteria, catalog: CatalogProperty
   };
 }
 
+// ─── 3. Parecidas: porcentaje de coincidencia ───────────────────────────────
+//
+// Cuando lo pedido no está (la propiedad se reservó o ya no está, o nada cumple lo que pide), se ordena el
+// catálogo propio y la red por PARECIDO a un punto de partida: la propiedad que preguntó o lo que viene pidiendo.
+// El porcentaje lo calcula el código (se le muestra al interesado); el modelo no lo escribe. Reglas: sección 9 del
+// diseño del sistema conversacional de Cowin (11/12/2026). Pesos y umbral se editan por inmobiliaria.
+
+export const SIMILARITY_KEYS = ["zona", "precio", "dormitorios", "tipo", "superficie", "caracteristicas", "banos_cocheras"] as const;
+export type SimilarityKey = (typeof SIMILARITY_KEYS)[number];
+export type SimilarityWeights = Record<SimilarityKey, number>;
+export const DEFAULT_SIMILARITY_WEIGHTS: SimilarityWeights = {
+  zona: 25,
+  precio: 25,
+  dormitorios: 15,
+  tipo: 10,
+  superficie: 10,
+  caracteristicas: 10,
+  banos_cocheras: 5,
+};
+/** Debajo de este porcentaje no se muestra: «62 % parecida» ya suena flojo. */
+export const DEFAULT_SIMILARITY_THRESHOLD = 60;
+
+export const FEATURE_KEYS = ["pileta", "cochera", "patio", "balcon", "apto_credito", "mascotas"] as const;
+export type FeatureKey = (typeof FEATURE_KEYS)[number];
+export const FEATURE_LABEL: Record<FeatureKey, string> = {
+  pileta: "pileta",
+  cochera: "cochera",
+  patio: "patio",
+  balcon: "balcón",
+  apto_credito: "apto crédito",
+  mascotas: "acepta mascotas",
+};
+// Sobre texto normalizado (sin tildes). Las amenities vienen vacías en la cartera real: se lee también la descripción.
+const FEATURE_PATTERNS: Record<FeatureKey, RegExp> = {
+  pileta: /\b(?:pileta|piletas|piscina|piscinas)\b/g,
+  cochera: /\b(?:cochera|cocheras|garage|garaje)\b/g,
+  patio: /\b(?:patio|patios)\b/g,
+  balcon: /\b(?:balcon|balcones)\b/g,
+  apto_credito: /\bapt[oa]s? (?:para )?credito\b/g,
+  mascotas: /\b(?:acepta|aceptan|se aceptan|admite|admiten|apto|apta) (?:mascotas|animales)\b|\bpet friendly\b/g,
+};
+
+/** Características (de la lista corta) que tiene la propiedad. «Sin pileta» o «no acepta mascotas» no cuentan. */
+export function featuresOf(p: CatalogProperty): Set<FeatureKey> {
+  const out = new Set<FeatureKey>();
+  if (p.parking !== null && p.parking > 0) out.add("cochera");
+  const featureText = Object.entries(p.features ?? {})
+    .filter(([, v]) => v !== false && v !== null && v !== 0 && v !== "" && !/^no$/i.test(String(v)))
+    .map(([k, v]) => `${k} ${typeof v === "string" || typeof v === "number" || v === true ? String(v) : ""}`);
+  const text = normalize([p.title ?? "", ...p.amenities, ...featureText, p.description ?? ""].join(" . "));
+  for (const key of FEATURE_KEYS) {
+    for (const m of text.matchAll(FEATURE_PATTERNS[key])) {
+      const at = m.index ?? 0;
+      const before = text.slice(Math.max(0, at - 14), at);
+      if (!/\b(?:sin|no|ni)\s+(?:\w+\s+)?$/.test(before)) {
+        out.add(key);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+const hasFeatureData = (p: CatalogProperty) =>
+  Boolean(p.description?.trim() || p.amenities.length || Object.keys(p.features ?? {}).length || p.parking !== null);
+
+/** Tabla de zonas vecinas: zona → vecinas. Se lee simétrica (si A es vecina de B, B es vecina de A). */
+export type NeighborTable = Record<string, string[]>;
+
+/** Punto de partida de la búsqueda de parecidas, con los ajustes de la charla. */
+export type SimilaritySeed = {
+  /** Propiedad de partida (aunque ya no esté): nunca es candidata de sí misma. */
+  propertyId: string | null;
+  title: string | null;
+  operation: string | null;
+  propertyTypes: string[];
+  zones: string[];
+  city: string | null;
+  currency: string | null;
+  /** Precio de la propiedad de partida (referencia, ±5 % es igual). */
+  price: number | null;
+  /** Presupuesto: más de 15 % arriba del máximo se descarta. */
+  priceMin: number | null;
+  priceMax: number | null;
+  bedrooms: number | null;
+  bedroomsMin: number | null;
+  bathrooms: number | null;
+  parking: number | null;
+  areaM2: number | null;
+  features: FeatureKey[];
+  // Ajustes de la charla: filtros DUROS (no puntúan; lo que no cumple no se muestra).
+  bedroomsExact: number | null;
+  /** «Más barato»: tope estricto, sin el 15 % de tolerancia del presupuesto. */
+  priceCap: number | null;
+  areaMin: number | null;
+  required: FeatureKey[];
+  excludeZones: string[];
+};
+
+const emptySeed = (): SimilaritySeed => ({
+  propertyId: null,
+  title: null,
+  operation: null,
+  propertyTypes: [],
+  zones: [],
+  city: null,
+  currency: null,
+  price: null,
+  priceMin: null,
+  priceMax: null,
+  bedrooms: null,
+  bedroomsMin: null,
+  bathrooms: null,
+  parking: null,
+  areaM2: null,
+  features: [],
+  bedroomsExact: null,
+  priceCap: null,
+  areaMin: null,
+  required: [],
+  excludeZones: [],
+});
+
+/** Partida = una propiedad (la que preguntó, aunque esté reservada o ya no esté). El presupuesto del perfil se respeta. */
+export function seedFromProperty(p: CatalogProperty, criteria?: SearchCriteria | null): SimilaritySeed {
+  const sameCurrency = !criteria?.currency || criteria.currency === p.currency;
+  return {
+    ...emptySeed(),
+    propertyId: p.id,
+    title: p.title,
+    operation: p.operation,
+    propertyTypes: [p.propertyType],
+    zones: p.zone ? [p.zone] : [],
+    city: p.city,
+    currency: p.currency,
+    price: p.price,
+    priceMax: sameCurrency ? (criteria?.priceMax ?? null) : null,
+    bedrooms: p.bedrooms,
+    bathrooms: p.bathrooms,
+    parking: p.parking,
+    areaM2: p.areaM2,
+    features: [...featuresOf(p)],
+  };
+}
+
+/** Partida = lo que viene pidiendo (criterios acumulados del perfil y del mensaje). */
+export function seedFromCriteria(c: SearchCriteria, catalog: CatalogProperty[]): SimilaritySeed {
+  const cityOfZone = c.zones.length ? (catalog.find((p) => p.zone && c.zones.some((z) => sameZoneName(z, p.zone!)))?.city ?? null) : null;
+  return {
+    ...emptySeed(),
+    operation: c.operation,
+    propertyTypes: c.propertyTypes,
+    zones: c.zones,
+    city: cityOfZone,
+    currency: c.currency ?? inferCurrency(catalog, c.operation),
+    priceMin: c.priceMin,
+    priceMax: c.priceMax,
+    bedroomsMin: c.bedroomsMin,
+  };
+}
+
+// «Cadaques (Funes Hills)» → base «cadaques», grupo «funes hills». Buscar «Funes Hills» cae en todo el grupo.
+const zoneParts = (zone: string) => {
+  const m = zone.match(/^(.*?)\s*\(([^)]*)\)\s*$/);
+  return m ? { full: normalize(zone), base: normalize(m[1]), group: normalize(m[2]) } : { full: normalize(zone), base: normalize(zone), group: null };
+};
+
+/** Mismo nombre de zona, sin coincidencias parciales: «Macrocentro» no es «Centro». */
+function sameZoneName(a: string, b: string): boolean {
+  const A = zoneParts(a);
+  const B = zoneParts(b);
+  if (!A.base || !B.base) return false;
+  return A.full === B.full || A.base === B.base || A.group === B.base || B.group === A.base;
+}
+
+/**
+ * Localidad de una propiedad, con la carga real tal como viene: «Countries/B. Cerrado (Funes)» es Funes, y una zona
+ * que se llama como una localidad del catálogo («Roldán» con ciudad «Santa Fe») es esa localidad.
+ */
+function localityOf(zone: string | null, city: string | null, cities: Set<string>): string | null {
+  const paren = city?.match(/\(([^)]*)\)/);
+  if (paren) return normalize(paren[1]) || null;
+  if (zone) {
+    const base = zoneParts(zone).base;
+    if (cities.has(base)) return base;
+  }
+  return city ? normalize(city) || null : null;
+}
+
+const citySetOf = (catalog: CatalogProperty[]) =>
+  new Set(catalog.map((p) => (p.city ? (p.city.match(/\(([^)]*)\)/)?.[1] ?? p.city) : "")).map(normalize).filter(Boolean));
+
+/** Un nombre de la tabla coincide con la zona de la propiedad: «Centro» o, si hay dos, «Centro (Rosario)». */
+const tableNameMatches = (name: string, zone: string, locality: string | null) => {
+  const n = normalize(name);
+  const z = normalize(zone);
+  return n === z || (locality !== null && n === `${z} ${locality}`);
+};
+
+function areNeighbors(
+  a: { zone: string; locality: string | null },
+  b: { zone: string; locality: string | null },
+  table: NeighborTable,
+): boolean {
+  for (const [key, list] of Object.entries(table)) {
+    const keyIsA = tableNameMatches(key, a.zone, a.locality);
+    const keyIsB = tableNameMatches(key, b.zone, b.locality);
+    if (keyIsA && list.some((n) => tableNameMatches(n, b.zone, b.locality))) return true;
+    if (keyIsB && list.some((n) => tableNameMatches(n, a.zone, a.locality))) return true;
+  }
+  return false;
+}
+
+/** Zonas vecinas de una zona según la tabla (para «¿y en otra zona?»), con el nombre tal como está cargado. */
+export function neighborZonesOf(zone: string, catalog: CatalogProperty[], table: NeighborTable): string[] {
+  const cities = citySetOf(catalog);
+  const here = catalog.find((p) => p.zone && sameZoneName(zone, p.zone));
+  const a = { zone, locality: here ? localityOf(here.zone, here.city, cities) : null };
+  const out = new Set<string>();
+  for (const p of catalog) {
+    if (!p.zone || sameZoneName(zone, p.zone)) continue;
+    if (areNeighbors(a, { zone: p.zone, locality: localityOf(p.zone, p.city, cities) }, table)) out.add(p.zone);
+  }
+  return [...out];
+}
+
+/**
+ * Borrador de la tabla de zonas vecinas a partir de las zonas cargadas: sin coordenadas en la cartera, son vecinas
+ * las zonas de la misma localidad. Es un punto de partida: en una ciudad grande hay que dejar solo las linderas.
+ * Si un mismo nombre aparece en dos localidades («Centro» en Funes y en Rosario), va con la localidad entre paréntesis.
+ */
+export function draftNeighborTable(catalog: CatalogProperty[]): NeighborTable {
+  const cities = citySetOf(catalog);
+  // localidad → (zona normalizada → nombre tal como está cargado)
+  const byLocality = new Map<string, Map<string, string>>();
+  const localityLabel = new Map<string, string>();
+  const localitiesOfZone = new Map<string, Set<string>>();
+  for (const p of catalog) {
+    if (!p.zone?.trim()) continue;
+    const loc = localityOf(p.zone, p.city, cities) ?? "";
+    const key = normalize(p.zone);
+    if (!byLocality.has(loc)) byLocality.set(loc, new Map());
+    if (!byLocality.get(loc)!.has(key)) byLocality.get(loc)!.set(key, p.zone.trim());
+    if (!localityLabel.has(loc)) localityLabel.set(loc, (p.city?.match(/\(([^)]*)\)/)?.[1] ?? p.city ?? loc).trim());
+    if (!localitiesOfZone.has(key)) localitiesOfZone.set(key, new Set());
+    localitiesOfZone.get(key)!.add(loc);
+  }
+  const table: NeighborTable = {};
+  for (const [loc, zones] of [...byLocality.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const name = (key: string) => {
+      const zone = zones.get(key)!;
+      return (localitiesOfZone.get(key)?.size ?? 0) > 1 && loc ? `${zone} (${localityLabel.get(loc) || loc})` : zone;
+    };
+    const keys = [...zones.keys()].sort();
+    for (const key of keys) table[name(key)] = keys.filter((k) => k !== key).map(name);
+  }
+  return table;
+}
+
+// Departamento ↔ PH y casa ↔ dúplex se parecen; lo demás, no.
+const NEAR_TYPES: [string, string][] = [
+  ["departamento", "ph"],
+  ["casa", "duplex"],
+];
+const typeScore = (wanted: string, actual: string) =>
+  wanted === actual ? 1 : NEAR_TYPES.some(([a, b]) => (a === wanted && b === actual) || (b === wanted && a === actual)) ? 0.5 : 0;
+
+/** 1 hasta `full` de diferencia relativa, baja parejo hasta 0 en `zero`. */
+const decay = (d: number, full: number, zero: number) => (d <= full ? 1 : d >= zero ? 0 : 1 - (d - full) / (zero - full));
+
+const bedroomStep = (diff: number) => (diff === 0 ? 1 : diff === 1 ? 0.6 : diff === 2 ? 0.2 : 0);
+
+export type ZoneRelation = "misma" | "vecina" | "ciudad" | "otra";
+
+export type SimilarHit = {
+  property: CatalogProperty;
+  /** 0..100, entero. Es lo que ve el interesado. */
+  percent: number;
+  zoneRelation: ZoneRelation | null;
+};
+
+type SimilarityOpts = { weights?: Partial<SimilarityWeights>; neighbors?: NeighborTable; cities?: Set<string> };
+
+/**
+ * Porcentaje de parecido de UNA candidata con el punto de partida, o null si no puede ser (excluyente): otra
+ * operación, otra moneda, más de 15 % arriba del presupuesto, no disponible, o no cumple un ajuste pedido.
+ * Cada característica suma su peso; la que no tiene dato (en la partida o en la candidata) no cuenta, y el resto se
+ * reparte en proporción: una ficha incompleta no se castiga. Pura: no toca la base.
+ */
+export function similarity(seed: SimilaritySeed, c: CatalogProperty, opts: SimilarityOpts = {}): { percent: number; zoneRelation: ZoneRelation | null } | null {
+  const w: SimilarityWeights = { ...DEFAULT_SIMILARITY_WEIGHTS, ...(opts.weights ?? {}) };
+  const cities = opts.cities ?? new Set<string>();
+
+  // ── Excluyentes ──
+  if (!(OFFERABLE_STATUSES as readonly string[]).includes(c.status)) return null;
+  if (seed.propertyId && c.id === seed.propertyId) return null;
+  if (seed.operation && c.operation !== seed.operation) return null;
+  if (seed.currency && c.price !== null && c.currency !== seed.currency) return null;
+  if (seed.priceMax !== null && c.price !== null && c.price > seed.priceMax * 1.15) return null;
+  if (seed.priceCap !== null && (c.price === null || c.price > seed.priceCap)) return null;
+  if (seed.bedroomsExact !== null && c.bedrooms !== seed.bedroomsExact) return null;
+  if (seed.areaMin !== null && (c.areaM2 === null || c.areaM2 < seed.areaMin)) return null;
+  if (seed.required.length) {
+    const has = featuresOf(c);
+    if (!seed.required.every((f) => has.has(f))) return null;
+  }
+  if (seed.excludeZones.length && c.zone && seed.excludeZones.some((z) => sameZoneName(z, c.zone!))) return null;
+
+  // ── Puntaje: [peso, 0..1 o null si falta el dato] ──
+  const parts: [number, number | null][] = [];
+
+  // Zona: misma 100 % · vecina (tabla) 60 % · otra de la misma localidad 20 % · otra localidad 0.
+  let zoneRelation: ZoneRelation | null = null;
+  if (seed.zones.length && c.zone) {
+    const cLoc = localityOf(c.zone, c.city, cities);
+    const seedLocs = seed.zones.map((z) => localityOf(z, seed.city, cities));
+    const sameLoc = (i: number) => !seedLocs[i] || !cLoc || seedLocs[i] === cLoc;
+    if (seed.zones.some((z, i) => sameZoneName(z, c.zone!) && sameLoc(i))) zoneRelation = "misma";
+    else if (opts.neighbors && seed.zones.some((z, i) => areNeighbors({ zone: z, locality: seedLocs[i] }, { zone: c.zone!, locality: cLoc }, opts.neighbors!)))
+      zoneRelation = "vecina";
+    else if (cLoc && seedLocs.some((l) => l === cLoc)) zoneRelation = "ciudad";
+    else zoneRelation = "otra";
+    parts.push([w.zona, { misma: 1, vecina: 0.6, ciudad: 0.2, otra: 0 }[zoneRelation]]);
+  } else parts.push([w.zona, null]);
+
+  // Precio: ±5 % de la de partida (o dentro del presupuesto) es igual; baja parejo hasta 0 a ±25 %.
+  let price: number | null = null;
+  if (c.price !== null) {
+    if (seed.priceCap !== null) price = 1;
+    else if (seed.price !== null && seed.price > 0) price = decay(Math.abs(c.price - seed.price) / seed.price, 0.05, 0.25);
+    else if (seed.priceMax !== null || seed.priceMin !== null) {
+      const over = seed.priceMax !== null && seed.priceMax > 0 && c.price > seed.priceMax ? (c.price - seed.priceMax) / seed.priceMax : 0;
+      const under = seed.priceMin !== null && seed.priceMin > 0 && c.price < seed.priceMin ? (seed.priceMin - c.price) / seed.priceMin : 0;
+      price = decay(Math.max(over, under), 0.05, 0.25);
+    }
+  }
+  parts.push([w.precio, price]);
+
+  // Dormitorios: igual 100 % · ±1 60 % · ±2 20 %. Con mínimo pedido, tener más no resta.
+  let bedrooms: number | null = null;
+  if (c.bedrooms !== null) {
+    if (seed.bedroomsExact !== null) bedrooms = 1;
+    else if (seed.bedrooms !== null) bedrooms = bedroomStep(Math.abs(c.bedrooms - seed.bedrooms));
+    else if (seed.bedroomsMin !== null) bedrooms = bedroomStep(Math.max(0, seed.bedroomsMin - c.bedrooms));
+  }
+  parts.push([w.dormitorios, bedrooms]);
+
+  parts.push([w.tipo, seed.propertyTypes.length ? Math.max(...seed.propertyTypes.map((t) => typeScore(t, c.propertyType))) : null]);
+
+  // Superficie: ±10 % es igual; baja parejo hasta 0 a ±40 %.
+  let area: number | null = null;
+  if (c.areaM2 !== null) {
+    if (seed.areaMin !== null) area = 1;
+    else if (seed.areaM2 !== null && seed.areaM2 > 0) area = decay(Math.abs(c.areaM2 - seed.areaM2) / seed.areaM2, 0.1, 0.4);
+  }
+  parts.push([w.superficie, area]);
+
+  // Características: qué parte de las pedidas (o de las de la partida) tiene.
+  const wanted = [...new Set([...seed.features, ...seed.required])];
+  let feats: number | null = null;
+  if (wanted.length && hasFeatureData(c)) {
+    const has = featuresOf(c);
+    feats = wanted.filter((f) => has.has(f)).length / wanted.length;
+  }
+  parts.push([w.caracteristicas, feats]);
+
+  // Baños y cocheras: iguales o más 100 % · uno menos 50 %.
+  const bc: number[] = [];
+  if (seed.bathrooms !== null && c.bathrooms !== null) bc.push(c.bathrooms >= seed.bathrooms ? 1 : c.bathrooms === seed.bathrooms - 1 ? 0.5 : 0);
+  if (seed.parking !== null && c.parking !== null) bc.push(c.parking >= seed.parking ? 1 : c.parking === seed.parking - 1 ? 0.5 : 0);
+  parts.push([w.banos_cocheras, bc.length ? bc.reduce((a, b) => a + b, 0) / bc.length : null]);
+
+  // Se normaliza por los pesos que SÍ tienen dato: así un peso editado nunca saca el resultado de 0..100.
+  const counted = parts.filter((p): p is [number, number] => p[1] !== null && p[0] > 0);
+  const total = counted.reduce((a, [wt]) => a + wt, 0);
+  if (total <= 0) return { percent: 0, zoneRelation };
+  const percent = Math.round((100 * counted.reduce((a, [wt, s]) => a + wt * s, 0)) / total);
+  return { percent: Math.max(0, Math.min(100, percent)), zoneRelation };
+}
+
+/**
+ * Las parecidas de TODO el catálogo (propio + red) sobre el umbral, de mayor a menor. Desempate: primero las
+ * disponibles, después las reservadas; a igual, la cartera propia. `excludeIds`: lo que ya se le mostró.
+ */
+export function findSimilar(
+  seed: SimilaritySeed,
+  catalog: CatalogProperty[],
+  opts: { weights?: Partial<SimilarityWeights>; threshold?: number; neighbors?: NeighborTable; excludeIds?: string[] } = {},
+): { hits: SimilarHit[]; bestBelow: number | null } {
+  const threshold = opts.threshold ?? DEFAULT_SIMILARITY_THRESHOLD;
+  const exclude = new Set(opts.excludeIds ?? []);
+  const cities = citySetOf(catalog);
+  const scored: SimilarHit[] = [];
+  let bestBelow: number | null = null;
+  for (const p of catalog) {
+    if (exclude.has(p.id)) continue;
+    const s = similarity(seed, p, { weights: opts.weights, neighbors: opts.neighbors, cities });
+    if (!s) continue;
+    if (s.percent >= threshold) scored.push({ property: p, percent: s.percent, zoneRelation: s.zoneRelation });
+    else bestBelow = Math.max(bestBelow ?? 0, s.percent);
+  }
+  scored.sort(
+    (a, b) =>
+      b.percent - a.percent ||
+      Number(a.property.status !== "disponible") - Number(b.property.status !== "disponible") ||
+      Number(Boolean(a.property.network)) - Number(Boolean(b.property.network)) ||
+      a.property.id.localeCompare(b.property.id),
+  );
+  return { hits: scored, bestBelow };
+}
+
 // ─── Carga desde la base ────────────────────────────────────────────────────
 
 /** Catálogo ofrecible de UNA inmobiliaria. Nunca mezcla carteras. */
@@ -461,9 +872,18 @@ export async function loadOfferableCatalog(orgId: string, opts: { network?: bool
   return [...own, ...network];
 }
 
+/**
+ * Propiedades propias que YA NO se ofrecen (vendidas, alquiladas, pausadas). Solo sirven de punto de partida para
+ * buscar parecidas cuando alguien pregunta por una de ellas: nunca se muestran.
+ */
+export async function loadUnavailableCatalog(orgId: string, opts: { network?: boolean } = {}): Promise<CatalogProperty[]> {
+  const [own, network] = await Promise.all([loadOwnCatalog(orgId, "no_ofrecibles"), opts.network ? loadNetworkCatalog(orgId, true) : []]);
+  return [...own, ...network];
+}
+
 /** Publicaciones de la red como propiedades ofrecibles. Solo lo que la proyección comparte: sin dirección ni notas. */
-async function loadNetworkCatalog(orgId: string): Promise<CatalogProperty[]> {
-  const offers = await listNetworkOffers(orgId);
+async function loadNetworkCatalog(orgId: string, unavailable = false): Promise<CatalogProperty[]> {
+  const offers = await listNetworkOffers(orgId, 300, { unavailable });
   return offers.map((o) => {
     const photos = o.photos.filter((u) => /^https:\/\//i.test(u));
     const link = o.presentationLink && /^https:\/\//i.test(o.presentationLink) ? o.presentationLink : null;
@@ -498,7 +918,7 @@ async function loadNetworkCatalog(orgId: string): Promise<CatalogProperty[]> {
   });
 }
 
-async function loadOwnCatalog(orgId: string): Promise<CatalogProperty[]> {
+async function loadOwnCatalog(orgId: string, which: "ofrecibles" | "no_ofrecibles" = "ofrecibles"): Promise<CatalogProperty[]> {
   const rows = await getDb()
     .select({
       id: properties.id,
@@ -531,7 +951,7 @@ async function loadOwnCatalog(orgId: string): Promise<CatalogProperty[]> {
     .where(
       and(
         eq(properties.organizationId, orgId),
-        inArray(properties.status, [...OFFERABLE_STATUSES]),
+        which === "ofrecibles" ? inArray(properties.status, [...OFFERABLE_STATUSES]) : notInArray(properties.status, [...OFFERABLE_STATUSES]),
       ),
     );
 

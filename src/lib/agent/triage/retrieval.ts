@@ -137,7 +137,7 @@ const hasAnyCriteria = (c: SearchCriteria) =>
   Boolean(c.operation || c.propertyTypes.length || c.zones.length || c.priceMax !== null || c.priceMin !== null);
 
 // Si el mensaje nombra algo nuevo para buscar, no es una pregunta sobre lo que ya se mostró.
-const mentionsSomethingNew = (text: string, catalog: CatalogProperty[]) =>
+export const mentionsSomethingNew = (text: string, catalog: CatalogProperty[]) =>
   Boolean(detectOperation(text) || detectTypes(text).length || detectZones(text, catalog).length || extractAmounts(text).length);
 
 export function retrieve(input: {

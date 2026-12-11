@@ -4,6 +4,7 @@ import { readAttribution, type AdOrigin } from "@/lib/inbox/attribution";
 import { loadDerivations, type DerivationKind } from "@/lib/inbox/derivations";
 import { derivedForPrompt } from "@/lib/inbox/media";
 import { derivedPropertyIds } from "./broker-handoff";
+import { readSimilarState, type SimilarState } from "./similar";
 import {
   contacts,
   conversations,
@@ -83,6 +84,8 @@ export type TriageContext = {
   salientes: { delBot: number; deOtros: number };
   /** Propiedades cuya visita ya se derivó al corredor (conversations.metadata.derivaciones): no se vuelve a ofrecer. */
   visitasDerivadas: string[];
+  /** Búsqueda de parecidas en curso (conversations.metadata.parecidas): «ver más» y los ajustes siguen desde acá. */
+  parecidas: SimilarState | null;
 };
 
 function faltantes(p: {
@@ -326,6 +329,7 @@ export async function buildTriageContext(input: {
     origen: readAttribution(convRow?.metadata),
     salientes: { delBot: Number(outbound?.bot ?? 0), deOtros: Number(outbound?.otros ?? 0) },
     visitasDerivadas: derivedPropertyIds(convRow?.metadata),
+    parecidas: readSimilarState(convRow?.metadata),
   };
 }
 

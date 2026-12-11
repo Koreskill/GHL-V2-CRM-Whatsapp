@@ -22,8 +22,10 @@ import { DEFAULT_MODEL, DEFAULT_REPLY_DELAY_SECONDS, DEFAULT_SYSTEM_PROMPT, merg
 import { DEFAULT_FIRST_STEPS, MAX_FIRST_STEPS, MAX_STEP_CHARS, parseFirstReplies } from "@/lib/agent/first-replies";
 import { DEFAULT_TOOLS, TOOL_LABELS, TOOL_NAMES } from "@/lib/agent/tools";
 import { cn } from "@/lib/utils";
-import { saveAgentConfig, saveDerivationSettings, savePipelineColors } from "./actions";
+import { saveAgentConfig, saveDerivationSettings, savePipelineColors, saveSimilarSettings } from "./actions";
 import { readDerivationSettings, type DerivationSettings } from "@/lib/agent/triage/broker-handoff";
+import { SIMILARITY_KEYS, draftNeighborTable, loadOfferableCatalog, type SimilarityKey } from "@/lib/agent/triage/catalog-search";
+import { formatNeighborTable, readSimilarSettings } from "@/lib/agent/triage/similar";
 
 type AgentTab = "global" | Channel;
 type Tab = "cuentas" | "pipeline" | "marca" | "calendario" | AgentTab;
@@ -469,7 +471,70 @@ export default async function ConfiguracionPage({ searchParams }: PageProps<"/co
           </div>
         </Card>
       </form>
+      {isGlobal && <SimilarSettingsCard orgId={orgId} saved={params.saved === "parecidas"} />}
     </>
+  );
+}
+
+const SIMILARITY_LABEL: Record<SimilarityKey, string> = {
+  zona: "Zona",
+  precio: "Precio",
+  dormitorios: "Dormitorios",
+  tipo: "Tipo",
+  superficie: "Superficie (m²)",
+  caracteristicas: "Características",
+  banos_cocheras: "Baños y cocheras",
+};
+
+// Parecidas: pesos, umbral y zonas vecinas de la inmobiliaria (organizations.metadata.parecidas). Va fuera del
+// formulario del agente: son dos formularios distintos.
+async function SimilarSettingsCard({ orgId, saved }: { orgId: string; saved: boolean }) {
+  const [org, catalog] = await Promise.all([getOrganization(orgId), loadOfferableCatalog(orgId, { network: true })]);
+  const settings = readSimilarSettings(org?.metadata);
+  const table = settings.neighbors ?? draftNeighborTable(catalog);
+  return (
+    <Card className="mt-5 p-6">
+      <p className="text-[15px] font-semibold text-ink">Propiedades parecidas</p>
+      <p className="mb-5 text-[13px] text-muted">
+        Cuando lo que piden no está (reservada, vendida o sin coincidencia exacta), el agente manda las 3 más parecidas de tu
+        cartera y de la red, con su porcentaje. Cada característica suma su peso; la que no tiene dato no cuenta y el resto se
+        reparte. Debajo del umbral no se muestra.
+        {saved && <span className="ml-2 font-medium text-accent-green">Guardado.</span>}
+      </p>
+      <form action={saveSimilarSettings} className="grid gap-5">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {SIMILARITY_KEYS.map((k) => (
+            <label key={k} className="flex flex-col gap-1 text-[12.5px] text-muted">
+              {SIMILARITY_LABEL[k]}
+              <input name={`peso_${k}`} type="number" min={0} max={100} defaultValue={settings.weights[k]} className={settingsField} />
+            </label>
+          ))}
+          <label className="flex flex-col gap-1 text-[12.5px] text-muted">
+            Umbral (%)
+            <input name="umbral" type="number" min={0} max={100} defaultValue={settings.threshold} className={settingsField} />
+          </label>
+        </div>
+        <label className="flex flex-col gap-1 text-[12.5px] text-muted">
+          Zonas vecinas: una zona por renglón, «Zona: vecina, vecina». Si un nombre está en dos localidades, va con la localidad
+          entre paréntesis, como «Centro (Rosario)».
+          {!settings.neighbors && (
+            <span className="font-medium text-ink">Borrador generado desde las zonas cargadas, sin revisar: dejá solo las linderas y guardá.</span>
+          )}
+          <textarea
+            name="zonasVecinas"
+            rows={14}
+            defaultValue={formatNeighborTable(table)}
+            className="w-full rounded-xl border border-line bg-field px-4 py-3 font-mono text-[12.5px] leading-relaxed text-ink focus:border-primary focus:outline-none"
+          />
+        </label>
+        <div className="flex items-center gap-3">
+          <Button type="submit">Guardar parecidas</Button>
+          <Button type="submit" name="accion" value="borrador" variant="secondary">
+            Volver al borrador de zonas
+          </Button>
+        </div>
+      </form>
+    </Card>
   );
 }
 

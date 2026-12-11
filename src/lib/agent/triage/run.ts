@@ -550,8 +550,10 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
     // contestaría justo ahí. Un texto armado por código sigue siendo borrador.
     // El «sí» a la oferta de visita (source «derivacion») es un texto fijo y verdadero: sale sin revisión, o el corredor
     // nunca se entera.
+    // Las parecidas también: fichas, porcentajes y links los arma el código con datos de la base.
     const needsReview =
       composed.source !== "derivacion" &&
+      composed.source !== "parecidas" &&
       ((route === "aclaracion" && !composed.firstReply) || (composed.source === "determinista" && composed.disposition === "responder"));
     if (needsReview && policy.autoReply === "auto" && composed.text) {
       await finish(triageId, {

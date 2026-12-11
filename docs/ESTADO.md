@@ -2,7 +2,16 @@
 
 Estado vivo del proyecto: un solo documento, se actualiza al cerrar cada tarea. Las reglas técnicas viven en [CLAUDE.md](../CLAUDE.md); los análisis largos, en [historial/](historial/).
 
-Última actualización: 2026-12-11 · Rama `oficina/cowin-red` (sale de `main` `f4963d6`, donde ya están los PR #5 y #6 y la 0026 aplicada): derivación de la red a la inmobiliaria dueña, mensajes no soportados, error real en el Laboratorio y registro de uso de IA. Sin migración. El merge a `main` despliega (Dokploy).
+Última actualización: 2026-12-11 · Rama `oficina/cowin-parecidas` (sale de `main` `b470df8`, con el PR #7 de la etapa e1): propiedades parecidas con porcentaje y ajustes en la charla. Sin migración. El merge a `main` despliega (Dokploy).
+
+## Cambios del 11/12 (T-20261211-0108, etapa e2 de Cowin: parecidas)
+Detalle, borrador de zonas vecinas y ejemplos: [historial/2026-12-11-cowin-parecidas.md](historial/2026-12-11-cowin-parecidas.md).
+- Si la propiedad está reservada o ya no está, o nada coincide, el bot manda las 3 más parecidas del catálogo propio y la red: «NN % parecida», qué cambia, quién la tiene y el link, con «¿Querés ver más?». El texto lo arma el código (`source: "parecidas"`), no el modelo.
+- Porcentaje en `catalog-search.ts` (`similarity`, `findSimilar`): pesos y excluyentes de la sección 9, reparto por datos faltantes, umbral 60, disponibles primero.
+- Ajustes en la charla (`similar.ts`): ± 1 dormitorio exacto, más barato, más grande, otra zona o una zona nombrada, característica obligatoria, ver más sin repetir y volver a la primera. Estado en `conversations.metadata.parecidas`.
+- Configuración → Agente general → «Propiedades parecidas»: pesos, umbral y tabla de zonas vecinas en `organizations.metadata.parecidas`; mientras no se guarde, rige el borrador generado por localidad.
+- Laboratorio: 5 escenarios `parecidas_*` (la reservada se simula solo dentro de la corrida) y controles `require` y `noRepeat`.
+- **Pasos del CEO:** revisar y guardar la tabla de zonas (en Rosario el borrador deja todos los barrios como vecinos), correr los escenarios `parecidas_*` en el Laboratorio y calibrar pesos y umbral.
 
 ## Cambios del 11/12 (T-20261211-0108, etapa e1 de Cowin)
 Detalle: [historial/2026-12-11-cowin-derivacion-red.md](historial/2026-12-11-cowin-derivacion-red.md).
@@ -59,7 +68,7 @@ Lo que tiene que hacer el agente (pedido del 2026-11-19), contra lo que existe:
 |---|---|
 | Conocimiento de cada inmobiliaria: propiedades, estados, características, links y multimedia | **Hecho** (hoja → catálogo; el bot lo consulta y arma las fichas por código) |
 | Días disponibles para visitas | Hecho en código (agenda interna o Cal.com), **sin configurar** en producción |
-| Conocimiento de la red: propiedades compartidas | **El bot busca en la red** (herramienta `buscar_en_red`, la cartera propia primero, la ficha dice qué inmobiliaria de la red la tiene) y hay una pestaña Red en Propiedades. **Desde el 11/12 deriva el interesado a la inmobiliaria dueña** con registro en las dos. Falta compartir y retirar desde la pantalla y la propagación (H-01, H-02) |
+| Conocimiento de la red: propiedades compartidas | **El bot busca en la red** (herramienta `buscar_en_red`, la cartera propia primero, la ficha dice qué inmobiliaria de la red la tiene) y hay una pestaña Red en Propiedades. **Desde el 11/12 deriva el interesado a la inmobiliaria dueña** con registro en las dos, y **ofrece las parecidas con porcentaje** cuando lo pedido no está (etapa e2). Falta compartir y retirar desde la pantalla y la propagación (H-01, H-02) |
 | WhatsApp del corredor a cargo de cada propiedad, y avisarle | **Hecho en la rama `oficina/cowin-whatsapp-derivacion`, sin desplegar:** corredor por propiedad (hoja o ficha) con respaldo de la inmobiliaria; la ficha ofrece la visita, el «sí» la deriva y el corredor recibe por WhatsApp nombre, celular, propiedad, resumen e historial. Fuera de las 24 h sale la plantilla de utilidad (borrador para Meta). Detalle: [historial/2026-12-09-whatsapp-derivacion-corredor.md](historial/2026-12-09-whatsapp-derivacion-corredor.md). Faltan reglas de aviso configurables y el aviso por email |
 | Entradas de Zonaprop, Argenprop, KiteProp y carteles | **Falta** el origen (`lead_source`) y el reconocimiento por código o enlace de portal (etapa 2). Los anuncios de Meta ya se detectan |
 | Etiquetar canal de contacto, interés y % de compatibilidad | Interés y compatibilidad **hechos** (se ven en la bandeja). Falta el origen por portal o cartel (etapa 2) |
