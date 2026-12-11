@@ -23,8 +23,8 @@ export type LabScenario = {
   /** Si se declara, la conversación de prueba "viene de un anuncio" con este referral (como lo guarda el webhook). */
   attribution?: Record<string, unknown>;
   /**
-   * «reservar»: solo dentro de la corrida, una propiedad del catálogo (propia, con título único y con más parecidas
-   * posibles) pasa a reservada, y su título reemplaza a {titulo} en los mensajes. La base no cambia.
+   * «reservar»: solo dentro de la corrida, una propiedad del catálogo (con título único y con más parecidas posibles;
+   * propia primero, si no de la red) pasa a reservada, y su título reemplaza a {titulo} en los mensajes. La base no cambia.
    */
   prepare?: "reservar";
   turns: { client: string; expect?: TurnExpect }[];

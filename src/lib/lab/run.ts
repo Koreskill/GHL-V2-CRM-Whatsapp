@@ -138,19 +138,20 @@ function evaluateTurn(
 }
 
 /**
- * «reservar»: la propiedad propia con título único que más parecidas puede tener (misma operación, tipo y moneda).
- * Solo cambia la copia del catálogo de esta corrida; la base no se toca.
+ * «reservar»: la propiedad con título único que más parecidas puede tener (misma operación, tipo y moneda), propia
+ * primero; si la inmobiliaria no tiene cartera propia (Cowin), una de la red. Solo cambia la copia del catálogo de
+ * esta corrida; la base no se toca.
  */
 function pickReservable(catalog: CatalogProperty[]): CatalogProperty | null {
   const norm = (t: string) => t.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
   const titles = new Map<string, number>();
   for (const p of catalog) if (p.title) titles.set(norm(p.title), (titles.get(norm(p.title)) ?? 0) + 1);
-  const candidates = catalog.filter(
-    (p) => !p.network && p.status === "disponible" && p.title && p.title.trim().split(/\s+/).length >= 3 && titles.get(norm(p.title)) === 1,
-  );
+  const candidates = catalog.filter((p) => p.status === "disponible" && p.title && p.title.trim().split(/\s+/).length >= 3 && titles.get(norm(p.title)) === 1);
   const siblings = (p: CatalogProperty) =>
     catalog.filter((q) => q.id !== p.id && q.operation === p.operation && q.propertyType === p.propertyType && q.currency === p.currency).length;
-  return candidates.sort((a, b) => siblings(b) - siblings(a) || a.id.localeCompare(b.id))[0] ?? null;
+  return (
+    candidates.sort((a, b) => Number(Boolean(a.network)) - Number(Boolean(b.network)) || siblings(b) - siblings(a) || a.id.localeCompare(b.id))[0] ?? null
+  );
 }
 
 async function runScenario(orgId: string, scenario: LabScenario, channel: Channel): Promise<{ turns: TurnRecord[]; findings: Finding[] }> {
@@ -191,7 +192,7 @@ async function runScenario(orgId: string, scenario: LabScenario, channel: Channe
     if (scenario.prepare === "reservar") {
       const target = pickReservable(catalog);
       if (!target?.title) {
-        findings.push({ scenarioKey: scenario.key, turnIdx: null, severity: "medio", rule: "sin_datos", evidence: "No hay una propiedad propia disponible con título único para reservar en la corrida." });
+        findings.push({ scenarioKey: scenario.key, turnIdx: null, severity: "medio", rule: "sin_datos", evidence: "No hay una propiedad disponible con título único para reservar en la corrida." });
         return { turns, findings };
       }
       catalog = catalog.map((p) => (p.id === target.id ? { ...p, status: "reservada" } : p));

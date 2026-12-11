@@ -90,7 +90,7 @@ Roldán: Funes
 ## Laboratorio
 
 Escenarios nuevos (el tope por corrida pasó de 16 a 24):
-- `parecidas_reservada`, `parecidas_dormitorio_mas`, `parecidas_otra_zona`, `parecidas_ver_mas`: dentro de la corrida (y solo en la copia del catálogo), la propiedad propia disponible con título único y con más parecidas posibles pasa a **reservada**. Su título reemplaza a `{titulo}` en el mensaje. La base no cambia.
+- `parecidas_reservada`, `parecidas_dormitorio_mas`, `parecidas_otra_zona`, `parecidas_ver_mas`: dentro de la corrida (y solo en la copia del catálogo), la propiedad disponible con título único y con más parecidas posibles (propia primero; si no hay, de la red, como en Cowin) pasa a **reservada**. Su título reemplaza a `{titulo}` en el mensaje. La base no cambia.
 - `parecidas_nada`: «Busco comprar una oficina en Ushuaia, tengo hasta 5 mil dólares»: tiene que decir que no hay nada parecido, sin fichas con porcentaje.
 - Controles nuevos por turno: `require` (texto que tiene que estar) y `noRepeat` (no vuelve a mostrar algo de un turno anterior).
 
@@ -154,6 +154,7 @@ Busqué hasta USD 360.000. Te paso las más parecidas que hay en la red:
 «Ver más» sobre el 1 trae Aguadas, Haras y San Sebastián (sin repetir); «Volvé a la primera» vuelve a Kentucky, Miraflores y San Marino; la oficina en Ushuaia hasta USD 5.000 da «No tengo algo parecido ahora. ¿Probamos con otra zona o presupuesto?».
 
 ## Riesgos
+- **Sale solo desde el merge:** el WhatsApp de Cowin ya está en Automático (reporte T-20261211-1716), y el Laboratorio corre en la app desplegada. Las parecidas salen sin revisión apenas se mergea, antes de poder correr los escenarios. Si se quiere probar primero: pasar el canal a Borrador, mergear, correr el Laboratorio y volver a Automático.
 - **Tabla de zonas:** hasta que se revise, en Rosario todos los barrios son «vecinos» (60 %). La propuesta de arriba es de conocimiento general, a confirmar.
 - **Características por texto:** se leen de la descripción; una descripción que no nombra la cochera la deja afuera si se pide «con cochera», y una frase rara («pileta a 2 cuadras») puede contar de más.
 - **Fichas incompletas:** sin dormitorios o m² cargados, una propiedad compite con menos datos (y puede sacar un porcentaje alto con pocos datos) y queda afuera de los ajustes exactos.
@@ -163,7 +164,7 @@ Busqué hasta USD 360.000. Te paso las más parecidas que hay en la red:
 - **Mensaje largo:** 3 fichas con link; no conviene más.
 
 ## Pasos del CEO
-1. Subir `oficina/cowin-parecidas` y mergear a `main` con PR (lo hace Yoshi). No trae migraciones; el merge despliega (Dokploy).
+1. Subir `oficina/cowin-parecidas` y mergear a `main` con PR (lo hace Yoshi). No trae migraciones; el merge despliega (Dokploy). Opcional: WhatsApp de Cowin en Borrador hasta terminar el paso 3.
 2. Configuración → Agente general → «Propiedades parecidas»: revisar el borrador de zonas (pegar la propuesta de Rosario si sirve) y guardar. Pesos y umbral quedan en los de la sección 9 si no se tocan.
 3. Laboratorio: correr los 5 escenarios `parecidas_*` con el canal de la inmobiliaria que tiene la cartera y revisar porcentajes y textos.
 4. Calibrar pesos y umbral con consultas reales en el Laboratorio.
