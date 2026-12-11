@@ -1,7 +1,6 @@
-import { getDb } from "@/db";
-import { aiUsageLogs } from "@/db/schema";
 import { safeError } from "@/lib/safe-error";
 import type { AiFunction } from "./openrouter";
+import { insertUsageLog, usd } from "./usage-log";
 
 /**
  * Decisions API de OpenRouter (System One / Jev).
@@ -101,25 +100,26 @@ export async function aiDecide(opts: {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
-  const log = (status: "ok" | "error" | "timeout", data?: DecisionsResponse, error?: string) =>
-    getDb()
-      .insert(aiUsageLogs)
-      .values({
-        organizationId: opts.organizationId,
-        function: opts.fn,
-        provider: "openrouter",
-        model: opts.model,
-        promptTokens: data?.usage.input_tokens ?? null,
-        completionTokens: data?.usage.output_tokens ?? null,
-        totalTokens: data ? data.usage.input_tokens + data.usage.output_tokens : null,
-        costUsd: data?.usage.cost !== undefined ? String(data.usage.cost) : null,
-        latencyMs: Date.now() - started,
-        status,
-        error: error ?? null,
-        requestRef: opts.requestRef ?? null,
-      })
-      // Que falle el registro no puede tumbar la clasificación.
-      .catch(() => {});
+  // Que falle el registro no puede tumbar la clasificación (usage-log.ts nunca tira). `usage` puede no venir: antes
+  // `data.usage.input_tokens` tiraba antes de llegar al insert y la clasificación entera salía como error.
+  const log = (status: "ok" | "error" | "timeout", data?: DecisionsResponse, error?: string) => {
+    const usage = data?.usage;
+    const total = typeof usage?.input_tokens === "number" && typeof usage?.output_tokens === "number" ? usage.input_tokens + usage.output_tokens : null;
+    return insertUsageLog({
+      organizationId: opts.organizationId,
+      function: opts.fn,
+      provider: "openrouter",
+      model: opts.model,
+      promptTokens: usage?.input_tokens ?? null,
+      completionTokens: usage?.output_tokens ?? null,
+      totalTokens: total,
+      costUsd: usd(usage?.cost),
+      latencyMs: Date.now() - started,
+      status,
+      error: error ?? null,
+      requestRef: opts.requestRef ?? null,
+    });
+  };
 
   try {
     const res = await fetch(DECISIONS_URL, {
