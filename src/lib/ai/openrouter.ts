@@ -5,8 +5,9 @@ import type {
 } from "openai/resources/chat/completions";
 import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { aiModelConfigs, aiUsageLogs } from "@/db/schema";
+import { aiModelConfigs } from "@/db/schema";
 import { safeError } from "@/lib/safe-error";
+import { insertUsageLog, usd } from "./usage-log";
 
 // OpenRouter es la capa de acceso multi-modelo. Expone una API compatible con OpenAI,
 // así que reutilizamos el SDK apuntando su baseURL. Toda llamada a IA pasa por acá:
@@ -64,10 +65,8 @@ async function logUsage(o: {
   error?: string | null;
   requestRef?: Record<string, unknown>;
 }) {
-  // El logging nunca rompe la respuesta: si falla, se ignora.
-  await getDb()
-    .insert(aiUsageLogs)
-    .values({
+  // El logging nunca rompe la respuesta; si falla, queda como incidente (ver usage-log.ts).
+  await insertUsageLog({
       organizationId: o.organizationId,
       function: o.fn,
       provider: o.provider,
@@ -82,14 +81,10 @@ async function logUsage(o: {
       status: o.status,
       error: o.error ?? null,
       requestRef: o.requestRef ?? null,
-    })
-    .catch(() => {});
+  });
 }
 
-function costOf(usage: ChatCompletion["usage"] | null | undefined): string | null {
-  const cost = (usage as { cost?: unknown } | null | undefined)?.cost;
-  return typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? String(cost) : null;
-}
+const costOf = (usage: ChatCompletion["usage"] | null | undefined): string | null => usd((usage as { cost?: unknown } | null | undefined)?.cost);
 
 // Chat completion vía OpenRouter con registro de uso. Tira excepción en error (el llamador la atrapa);
 // el uso queda logueado igual, con estado error/timeout.

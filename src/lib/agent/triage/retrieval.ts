@@ -238,9 +238,10 @@ export function offeredForPrompt(offered: Offered[], mode: RetrievalMode = "busq
       // Si la ficha que se adjunta lleva un enlace. Sin enlace, no hay "ficha online" que mirar.
       la_ficha_trae_enlace: Boolean(p.sourceUrl || p.tour360Url || p.videoUrl || p.coverUrl || p.galleryUrls.length),
       es_alternativa: o.alternativa,
-      // De la red: la comercializa una inmobiliaria colega. La ficha ya lo dice; el modelo no promete condiciones.
+      // De la red: la tiene otra inmobiliaria de la red, y se la nombra (no «una colega»). La ficha ya lo dice.
       de_la_red: Boolean(p.network),
       inmobiliaria_responsable: p.network?.ownerName ?? null,
+      red: p.network?.networkName ?? null,
       // El cliente nombró ESTA propiedad: su ficha sale sí o sí, la elija el modelo o no.
       se_adjunta_siempre: mode === "referencia",
       por_que: o.motivo,

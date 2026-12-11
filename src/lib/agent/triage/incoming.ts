@@ -69,3 +69,22 @@ export function unusableAck(media: MediaKind): string | null {
   if (media === "sticker" || media === "share") return null;
   return `Recibimos ${MEDIA_ACK_OBJECT[media]}. Una persona del equipo lo va a revisar.`;
 }
+
+/** Respuesta a lo que no se puede ver (sticker, mensaje que WhatsApp no deja leer): corta, pide el texto. */
+export const UNSUPPORTED_REPLY = "No pude ver ese mensaje. ¿Me lo escribís?";
+
+/** Texto fijo que pone Zernio cuando Meta no deja leer el mensaje (tipos `unsupported`, `errors`, `unknown`). */
+const UNSUPPORTED_PLACEHOLDER = "[Unsupported message]";
+
+/**
+ * El mensaje no trae nada legible: Meta lo marcó como no soportado (`metadata.unsupported` en WhatsApp,
+ * `noRenderableContent` en Instagram) o llegó con el texto fijo de Zernio. Las reacciones (👍) no llegan acá: Zernio
+ * las manda como `reaction.received`, que la ingesta ignora.
+ */
+export function isUnsupportedMessage(rawPayload: unknown, body: string | null): boolean {
+  if (body?.trim() === UNSUPPORTED_PLACEHOLDER) return true;
+  const root = rawPayload && typeof rawPayload === "object" ? (rawPayload as Record<string, unknown>) : null;
+  const message = root?.message && typeof root.message === "object" ? (root.message as Record<string, unknown>) : null;
+  const meta = message?.metadata && typeof message.metadata === "object" ? (message.metadata as Record<string, unknown>) : null;
+  return Boolean(meta && (meta.unsupported || meta.noRenderableContent === true));
+}

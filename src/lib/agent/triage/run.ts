@@ -21,7 +21,7 @@ import { clearAgentTyping, setAgentTyping } from "@/lib/inbox/typing";
 import { safeError } from "@/lib/safe-error";
 import { resolveAgentConfig } from "../config";
 import { composeReply, DEFAULT_DECISION_MODEL, type ComposeResult } from "./compose";
-import { planIncoming, unusableAck, unusableReason, type IncomingPlan } from "./incoming";
+import { isUnsupportedMessage, planIncoming, UNSUPPORTED_REPLY, unusableAck, unusableReason, type IncomingPlan } from "./incoming";
 import { markPropertyShown } from "./tags";
 import { DEFAULT_POLICY, type RoutingPolicy } from "./routes";
 
@@ -312,10 +312,9 @@ async function answerUnusableMedia(input: {
   autoReply: Policy["autoReply"];
 }): Promise<TriageResult> {
   const { conv, triageId, triggerId, plan } = input;
-  // Un sticker no es una consulta: se registra y no se molesta a nadie.
+  // Un sticker no es una consulta: se le pide el texto, sin molestar al equipo (pedido del CEO, 11/12).
   if (plan.media === "sticker") {
-    await finish(triageId, { status: "descartado", error: null, routeReason: "Sticker: no requiere respuesta" });
-    return { status: "descartado", triageId };
+    return answerUnsupported({ conv, triageId, triggerId, autoReply: input.autoReply, reason: "Mandó un sticker: se le pidió que lo escriba" });
   }
 
   // Una falla del sistema (descarga, modelo caído) es un incidente; "no se entiende el audio" no lo es.
@@ -340,6 +339,35 @@ async function answerUnusableMedia(input: {
   const reason = unusableReason(plan);
   await finish(triageId, { status: "derivado", routeReason: reason, handoffReason: reason, sentMessageId: ackId, error: null });
   return { status: "derivado", triageId };
+}
+
+/**
+ * Mensaje que no se puede ver (sticker, «[Unsupported message]»): respuesta corta pidiendo el texto, en automático. Si
+ * el último mensaje del bot ya era ese pedido, no se repite (dos stickers seguidos no son dos respuestas).
+ */
+async function answerUnsupported(input: {
+  conv: typeof conversations.$inferSelect;
+  triageId: string;
+  triggerId: string;
+  autoReply: Policy["autoReply"];
+  reason: string;
+}): Promise<TriageResult> {
+  const { conv, triageId, triggerId } = input;
+  let ackId: string | null = null;
+  if (input.autoReply === "auto") {
+    const [last] = await getDb()
+      .select({ body: messages.body })
+      .from(messages)
+      .where(and(eq(messages.conversationId, conv.id), eq(messages.organizationId, conv.organizationId), eq(messages.direction, "outbound")))
+      .orderBy(desc(messages.sentAt))
+      .limit(1);
+    if (last?.body?.trim() !== UNSUPPORTED_REPLY) {
+      const sent = await deliverMessage(conv.id, { text: UNSUPPORTED_REPLY, source: "agent", organizationId: conv.organizationId, idempotencyKey: `unsupported:${triggerId}` });
+      if (sent.ok) ackId = sent.message.id;
+    }
+  }
+  await finish(triageId, { status: "descartado", routeReason: input.reason, sentMessageId: ackId, error: null });
+  return { status: "descartado", triageId };
 }
 
 /** Pidió la baja de mensajes comerciales por audio: se marca al contacto y se confirma, sin pasar por el modelo. */
@@ -406,7 +434,8 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
   // Un mensaje sin texto pero con un adjunto (audio, foto…) NO se descarta: se lee más abajo, o queda para una persona.
   const caption = trigger.body?.trim() ?? "";
   const media = attachmentsFromPayload(trigger.rawPayload);
-  if (!caption && media.length === 0) return { status: "skipped", reason: "empty_message" };
+  const unsupported = isUnsupportedMessage(trigger.rawPayload, caption);
+  if (!caption && media.length === 0 && !unsupported) return { status: "skipped", reason: "empty_message" };
 
   // Topes de gasto antes de llamar a ningún modelo.
   // Tres topes: por conversación, por inmobiliaria y GLOBAL (todas juntas). Antes el "global" se contaba
@@ -438,6 +467,11 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
   await setAgentTyping(conversationId, conv.organizationId, db);
 
   try {
+    // Meta no deja ver el mensaje: no va al clasificador (antes terminaba en borrador y la persona sin respuesta).
+    if (unsupported) {
+      return await answerUnsupported({ conv, triageId, triggerId: trigger.id, autoReply: policy.autoReply, reason: "Mandó un mensaje que WhatsApp no deja ver: se le pidió que lo escriba" });
+    }
+
     // ── Medios: leer el audio o la imagen ANTES de clasificar ──
     let text = caption;
     // Los medios de mensajes ANTERIORES de la ráfaga, siempre: un audio seguido de un texto genera dos trabajos pero
@@ -586,8 +620,9 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
       });
     }
 
-    // Pidió la visita de una propiedad propia: se le avisa al corredor a cargo por WhatsApp, con el historial. Ya se
-    // le contestó que un agente lo contacta; cómo salió el aviso queda en la campanita. El bot sigue activo.
+    // Pidió la visita (o un agente) de una propiedad propia o de la red: se le avisa al corredor a cargo, o a la
+    // inmobiliaria dueña, por WhatsApp desde este número, con el historial. Ya se le contestó quién lo contacta; cómo
+    // salió el aviso queda en la campanita. El bot sigue activo.
     if (composed.brokerHandoff) {
       const { deriveToBroker } = await import("../broker-notify");
       const broker = await deriveToBroker({
@@ -596,6 +631,7 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
         propertyId: composed.brokerHandoff.propertyId,
         summary: composed.brokerHandoff.summary,
         triggerMessageId: trigger.id,
+        quiere: composed.brokerHandoff.quiere,
       });
       record.handoffReason = [record.handoffReason, broker.detalle].filter(Boolean).join(". ");
     }

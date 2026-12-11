@@ -209,7 +209,7 @@ async function runScenario(orgId: string, scenario: LabScenario, channel: Channe
         simulatedActions: simulated,
       });
       if (r.disposition === "error") {
-        findings.push({ scenarioKey: scenario.key, turnIdx: idx, severity: "alto", rule: "sin_resultado", evidence: safeError(r.error ?? "sin detalle").slice(0, 300) });
+        findings.push({ scenarioKey: scenario.key, turnIdx: idx, severity: "alto", rule: "sin_resultado", evidence: safeError(r.error || "sin detalle") });
         break;
       }
       findings.push(...evaluateTurn(scenario, idx, r));

@@ -2,7 +2,17 @@
 
 Estado vivo del proyecto: un solo documento, se actualiza al cerrar cada tarea. Las reglas técnicas viven en [CLAUDE.md](../CLAUDE.md); los análisis largos, en [historial/](historial/).
 
-Última actualización: 2026-12-09 (noche) · Rama local `oficina/cowin-whatsapp-derivacion` (encima de `oficina/cowin-despliegue`, que sale de `feat/operacion-campanas-seguimientos`, PR #5) con la derivación de visitas al corredor, **sin push** · producción sigue en `main` `03112ab`.
+Última actualización: 2026-12-11 · Rama `oficina/cowin-red` (sale de `main` `f4963d6`, donde ya están los PR #5 y #6 y la 0026 aplicada): derivación de la red a la inmobiliaria dueña, mensajes no soportados, error real en el Laboratorio y registro de uso de IA. Sin migración. El merge a `main` despliega (Dokploy).
+
+## Cambios del 11/12 (T-20261211-0108, etapa e1 de Cowin)
+Detalle: [historial/2026-12-11-cowin-derivacion-red.md](historial/2026-12-11-cowin-derivacion-red.md).
+- El bot de Cowin deriva cada interesado en una propiedad de la red a la inmobiliaria dueña, desde el número de Cowin: corredor de la propiedad de origen → WhatsApp de respaldo de la dueña → campanita «falta el número» en Cowin. Regla de 24 h y plantilla de Cowin.
+- Disparadores: «sí» a «¿Te paso con el agente que la tiene?», pedido de visita o pedido de agente sobre una propiedad identificada. Acuse que nombra a la dueña y a la red.
+- Registro doble sin migración: presentación de la red y oportunidad en Cowin; contacto, oportunidad y visita «solicitada» con origen «Red Cowin» en la dueña.
+- La ficha dice «La tiene X, una inmobiliaria de la red Cowin» (nunca «una colega»).
+- Sticker y «[Unsupported message]»: «No pude ver ese mensaje. ¿Me lo escribís?». Reacciones ignoradas.
+- Laboratorio muestra el error real; `ai_usage_logs` se escribe fuera del sandbox y un fallo queda como incidente.
+- **Pasos del CEO:** plantilla `aviso_red_interesado` en el WhatsApp Manager de Cowin y su nombre en Cowin → Configuración → Marca; corredor por propiedad (hoja de cada dueña) o WhatsApp de respaldo en la Configuración → Marca de Ramirez Loy e Inmobiliaria Ejemplo; WhatsApp de Cowin en Automático para que salga solo; prueba real controlada.
 
 ## Producción hoy (revisado 2026-12-09)
 
@@ -49,7 +59,7 @@ Lo que tiene que hacer el agente (pedido del 2026-11-19), contra lo que existe:
 |---|---|
 | Conocimiento de cada inmobiliaria: propiedades, estados, características, links y multimedia | **Hecho** (hoja → catálogo; el bot lo consulta y arma las fichas por código) |
 | Días disponibles para visitas | Hecho en código (agenda interna o Cal.com), **sin configurar** en producción |
-| Conocimiento de la red: propiedades compartidas | **El bot busca en la red** (herramienta `buscar_en_red`, la cartera propia primero, la ficha dice quién la comercializa) y hay una pestaña Red en Propiedades: está en la rama, **sin desplegar**. Falta compartir y retirar desde la pantalla, la propagación y el aviso a la dueña (H-01 a H-03) |
+| Conocimiento de la red: propiedades compartidas | **El bot busca en la red** (herramienta `buscar_en_red`, la cartera propia primero, la ficha dice qué inmobiliaria de la red la tiene) y hay una pestaña Red en Propiedades. **Desde el 11/12 deriva el interesado a la inmobiliaria dueña** con registro en las dos. Falta compartir y retirar desde la pantalla y la propagación (H-01, H-02) |
 | WhatsApp del corredor a cargo de cada propiedad, y avisarle | **Hecho en la rama `oficina/cowin-whatsapp-derivacion`, sin desplegar:** corredor por propiedad (hoja o ficha) con respaldo de la inmobiliaria; la ficha ofrece la visita, el «sí» la deriva y el corredor recibe por WhatsApp nombre, celular, propiedad, resumen e historial. Fuera de las 24 h sale la plantilla de utilidad (borrador para Meta). Detalle: [historial/2026-12-09-whatsapp-derivacion-corredor.md](historial/2026-12-09-whatsapp-derivacion-corredor.md). Faltan reglas de aviso configurables y el aviso por email |
 | Entradas de Zonaprop, Argenprop, KiteProp y carteles | **Falta** el origen (`lead_source`) y el reconocimiento por código o enlace de portal (etapa 2). Los anuncios de Meta ya se detectan |
 | Etiquetar canal de contacto, interés y % de compatibilidad | Interés y compatibilidad **hechos** (se ven en la bandeja). Falta el origen por portal o cartel (etapa 2) |
@@ -135,7 +145,7 @@ El procedimiento completo, con responsables y criterios de cierre, está en [his
 - [ ] Una foto real (captura de aviso) se describe bien.
 - [ ] El adjunto queda en el bucket y se reproduce desde el CRM en Chrome y en el celular (Ogg/Opus puede no andar en Safari).
 - [ ] Video y PDF llegan a la campanita con acuse; audio + texto contesta una sola vez.
-- [ ] `usage.cost` de OpenRouter llega a `ai_usage_logs` (costo por audio e imagen).
+- [ ] `usage.cost` de OpenRouter llega a `ai_usage_logs` (costo por audio e imagen). Desde el 11/12 una corrida del Laboratorio tiene que sumar filas; si no, el incidente «No se pudo registrar el uso de IA» dice por qué.
 - [ ] `test:db`, `test:e2e` y `eval` cuando exista staging (incluye `scripts/test-operacion-db.ts`, escrita y nunca corrida).
 
 **Siguientes etapas** (plan completo en [historial/2026-11-16-analisis-chatbot-whatsapp.md](historial/2026-11-16-analisis-chatbot-whatsapp.md), §10):
