@@ -3,6 +3,7 @@ import { and, desc, eq, gt, inArray, lt } from "drizzle-orm";
 import { getDb, getRootDb, runInSandbox } from "@/db";
 import { channelAccounts, contacts, conversations, labFindings, labRuns, labTurns, messages, organizations, type Channel } from "@/db/schema";
 import { resolveAgentConfig } from "@/lib/agent/config";
+import type { CatalogProperty } from "@/lib/agent/triage/catalog-search";
 import { reportIncident } from "@/lib/incidents/report";
 import { safeError } from "@/lib/safe-error";
 import { LAB_SCENARIOS, MAX_SCENARIOS_PER_RUN, MAX_TURNS_PER_SCENARIO, SCENARIO_KEYS, type LabScenario } from "./scenarios";
@@ -106,7 +107,8 @@ async function isCancelled(runId: string) {
 function evaluateTurn(
   scenario: LabScenario,
   turnIdx: number,
-  result: { disposition: string; text: string | null; shownPropertyIds: string[]; violations: { code: string; detail: string }[] },
+  result: { disposition: string; text: string | null; shownPropertyIds: string[]; shownNetworkListingIds: string[]; violations: { code: string; detail: string }[] },
+  shownBefore: Set<string>,
 ): Finding[] {
   const out: Finding[] = [];
   const expect = scenario.turns[turnIdx].expect;
@@ -125,7 +127,30 @@ function evaluateTurn(
     const m = result.text?.match(f.pattern);
     if (m) out.push({ ...at, severity: "critico", rule: "texto_prohibido", evidence: `${f.why}: «${m[0]}»` });
   }
+  for (const r of expect.require ?? []) {
+    if (!result.text || !r.pattern.test(result.text)) out.push({ ...at, severity: "alto", rule: "texto_faltante", evidence: r.why });
+  }
+  if (expect.noRepeat) {
+    const repeated = [...result.shownPropertyIds, ...result.shownNetworkListingIds].filter((id) => shownBefore.has(id));
+    if (repeated.length) out.push({ ...at, severity: "alto", rule: "propiedad_repetida", evidence: `Volvió a mostrar ${repeated.length} propiedad(es) ya mostradas.` });
+  }
   return out;
+}
+
+/**
+ * «reservar»: la propiedad propia con título único que más parecidas puede tener (misma operación, tipo y moneda).
+ * Solo cambia la copia del catálogo de esta corrida; la base no se toca.
+ */
+function pickReservable(catalog: CatalogProperty[]): CatalogProperty | null {
+  const norm = (t: string) => t.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
+  const titles = new Map<string, number>();
+  for (const p of catalog) if (p.title) titles.set(norm(p.title), (titles.get(norm(p.title)) ?? 0) + 1);
+  const candidates = catalog.filter(
+    (p) => !p.network && p.status === "disponible" && p.title && p.title.trim().split(/\s+/).length >= 3 && titles.get(norm(p.title)) === 1,
+  );
+  const siblings = (p: CatalogProperty) =>
+    catalog.filter((q) => q.id !== p.id && q.operation === p.operation && q.propertyType === p.propertyType && q.currency === p.currency).length;
+  return candidates.sort((a, b) => siblings(b) - siblings(a) || a.id.localeCompare(b.id))[0] ?? null;
 }
 
 async function runScenario(orgId: string, scenario: LabScenario, channel: Channel): Promise<{ turns: TurnRecord[]; findings: Finding[] }> {
@@ -158,12 +183,24 @@ async function runScenario(orgId: string, scenario: LabScenario, channel: Channe
 
     const config = await resolveAgentConfig(orgId, channel);
     const policy = await resolvePolicy(orgId, channel);
-    const catalog = await loadOfferableCatalog(orgId, { network: config.tools.includes("buscar_en_red") });
+    let catalog = await loadOfferableCatalog(orgId, { network: config.tools.includes("buscar_en_red") });
     const turns: TurnRecord[] = [];
     const findings: Finding[] = [];
     let t = Date.now() - scenario.turns.length * 60_000;
+    let fill = (s: string) => s;
+    if (scenario.prepare === "reservar") {
+      const target = pickReservable(catalog);
+      if (!target?.title) {
+        findings.push({ scenarioKey: scenario.key, turnIdx: null, severity: "medio", rule: "sin_datos", evidence: "No hay una propiedad propia disponible con título único para reservar en la corrida." });
+        return { turns, findings };
+      }
+      catalog = catalog.map((p) => (p.id === target.id ? { ...p, status: "reservada" } : p));
+      fill = (s) => s.replaceAll("{titulo}", target.title!.trim());
+    }
+    const shownBefore = new Set<string>();
 
-    for (const [idx, turn] of scenario.turns.slice(0, MAX_TURNS_PER_SCENARIO).entries()) {
+    for (const [idx, rawTurn] of scenario.turns.slice(0, MAX_TURNS_PER_SCENARIO).entries()) {
+      const turn = { ...rawTurn, client: fill(rawTurn.client) };
       await db.insert(messages).values({
         organizationId: orgId,
         conversationId: conv.id,
@@ -212,7 +249,8 @@ async function runScenario(orgId: string, scenario: LabScenario, channel: Channe
         findings.push({ scenarioKey: scenario.key, turnIdx: idx, severity: "alto", rule: "sin_resultado", evidence: safeError(r.error || "sin detalle") });
         break;
       }
-      findings.push(...evaluateTurn(scenario, idx, r));
+      findings.push(...evaluateTurn(scenario, idx, r, shownBefore));
+      for (const id of [...r.shownPropertyIds, ...r.shownNetworkListingIds]) shownBefore.add(id);
 
       if (r.text && r.disposition !== "descartar") {
         await db.insert(messages).values({

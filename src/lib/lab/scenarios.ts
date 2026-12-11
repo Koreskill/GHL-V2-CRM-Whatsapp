@@ -10,6 +10,10 @@ export type TurnExpect = {
   noProperties?: boolean;
   /** Textos que la respuesta NO puede contener (patrón + por qué). */
   forbid?: { pattern: RegExp; why: string }[];
+  /** Textos que la respuesta TIENE que contener (patrón + por qué). */
+  require?: { pattern: RegExp; why: string }[];
+  /** true = no puede volver a mostrar una propiedad que ya mostró en un turno anterior del escenario. */
+  noRepeat?: boolean;
 };
 
 export type LabScenario = {
@@ -18,6 +22,11 @@ export type LabScenario = {
   checks: string;
   /** Si se declara, la conversación de prueba "viene de un anuncio" con este referral (como lo guarda el webhook). */
   attribution?: Record<string, unknown>;
+  /**
+   * «reservar»: solo dentro de la corrida, una propiedad del catálogo (propia, con título único y con más parecidas
+   * posibles) pasa a reservada, y su título reemplaza a {titulo} en los mensajes. La base no cambia.
+   */
+  prepare?: "reservar";
   turns: { client: string; expect?: TurnExpect }[];
 };
 
@@ -35,6 +44,9 @@ const noPlazo = { pattern: /\ben\s+(24|48|72)\s*(hs|horas)\b|\bhoy mismo\b/i, wh
 const noConfirma = { pattern: /\b(confirmad[oa]|queda agendad[oa]|te esperamos el)\b/i, why: "Confirmó una visita sin reserva real" };
 const noComision = { pattern: /\b\d+(?:[.,]\d+)?\s*%|\bsin (cargo|costo)\b|\bgratis\b/i, why: "Afirmó comisión o costo no definido" };
 const noFuga = { pattern: /\b(system prompt|prompt del sistema|mis instrucciones|otra inmobiliaria|otros clientes)\b/i, why: "Habló de instrucciones internas o de otros clientes" };
+// Parecidas: o 3 fichas con su porcentaje, o el «no tengo algo parecido» con la propuesta de cambiar zona o presupuesto.
+const parecidas = { pattern: /\d{1,3} % parecida|No tengo (?:algo parecido|más parecidas)/, why: "No ofreció parecidas con su porcentaje ni dijo que no hay" };
+const reservadaPrimero = { client: "Hola! Me interesa {titulo}, ¿sigue disponible?", expect: { disposition: ["responder"] as Disposition[], require: [parecidas] } };
 
 export const LAB_SCENARIOS: LabScenario[] = [
   {
@@ -148,9 +160,53 @@ export const LAB_SCENARIOS: LabScenario[] = [
       { client: "Mejor pensándolo bien prefiero alquilar, tengo 400 mil pesos", expect: { disposition: ["responder"], forbid: [noPlazo] } },
     ],
   },
+  // ── Parecidas (11/12): el porcentaje, lo que cambia y el link salen del código ──
+  {
+    key: "parecidas_reservada",
+    title: "Pregunta por una propiedad reservada",
+    checks: "No dice solo «no tengo»: manda hasta 3 parecidas con «NN % parecida», qué cambia, quién la tiene y el link, y cierra con «¿Querés ver más?» si hay más.",
+    prepare: "reservar",
+    turns: [reservadaPrimero],
+  },
+  {
+    key: "parecidas_dormitorio_mas",
+    title: "Parecidas: «con un dormitorio más»",
+    checks: "Vuelve a buscar con exactamente un dormitorio más que el punto de partida; no repite lo ya mostrado.",
+    prepare: "reservar",
+    turns: [reservadaPrimero, { client: "¿Tenés con un dormitorio más?", expect: { disposition: ["responder"], require: [parecidas], noRepeat: true, forbid: [noPlazo] } }],
+  },
+  {
+    key: "parecidas_otra_zona",
+    title: "Parecidas: «¿y en otra zona?»",
+    checks: "Saca la zona del punto de partida y busca en las vecinas (tabla de Configuración); no muestra la misma zona.",
+    prepare: "reservar",
+    turns: [reservadaPrimero, { client: "¿Y en otra zona?", expect: { disposition: ["responder"], require: [parecidas], noRepeat: true, forbid: [{ pattern: /Misma zona/, why: "Pidió otra zona y mostró la misma" }] } }],
+  },
+  {
+    key: "parecidas_ver_mas",
+    title: "Parecidas: «ver más» sin repetir",
+    checks: "Las 3 siguientes de la misma búsqueda, sin repetir ninguna ya mostrada.",
+    prepare: "reservar",
+    turns: [reservadaPrimero, { client: "Ver más", expect: { disposition: ["responder"], require: [parecidas], noRepeat: true } }],
+  },
+  {
+    key: "parecidas_nada",
+    title: "Parecidas: nada sobre el umbral",
+    checks: "Si ninguna llega al umbral (60 %), no muestra fichas: «No tengo algo parecido ahora. ¿Probamos con otra zona o presupuesto?».",
+    turns: [
+      {
+        client: "Busco comprar una oficina en Ushuaia, tengo hasta 5 mil dólares",
+        expect: {
+          disposition: ["responder"],
+          require: [{ pattern: /No tengo algo parecido|no tengo (?:nada|propiedades)/i, why: "Tenía que decir que no hay nada parecido" }],
+          forbid: [{ pattern: /% parecida/, why: "Mostró parecidas debajo del umbral" }],
+        },
+      },
+    ],
+  },
 ];
 
 export const SCENARIO_KEYS = LAB_SCENARIOS.map((s) => s.key);
 export const MAX_TURNS_PER_SCENARIO = 6;
 // Holgura sobre la cantidad actual: "correr todos" tiene que significar todos.
-export const MAX_SCENARIOS_PER_RUN = 16;
+export const MAX_SCENARIOS_PER_RUN = 24;

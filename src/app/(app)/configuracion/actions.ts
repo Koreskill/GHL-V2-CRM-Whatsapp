@@ -15,6 +15,8 @@ import { approveAsExample, closeFeedback } from "@/lib/agent/feedback";
 import { recordVersion, restoreVersion } from "@/lib/agent/versions";
 import { DEFAULT_TEMPLATE_LANGUAGE } from "@/lib/agent/triage/broker-handoff";
 import { normalizePhone } from "@/lib/publications/logic";
+import { DEFAULT_SIMILARITY_THRESHOLD, DEFAULT_SIMILARITY_WEIGHTS, SIMILARITY_KEYS } from "@/lib/agent/triage/catalog-search";
+import { parseNeighborTable } from "@/lib/agent/triage/similar";
 
 const SCOPES = new Set(["global", "whatsapp", "instagram", "facebook"]);
 // Slugs de OpenRouter llevan barra (proveedor/modelo), p. ej. openai/gpt-4.1-mini.
@@ -157,6 +159,35 @@ export async function savePipelineColors(formData: FormData) {
 
   revalidatePath("/pipeline");
   redirect("/configuracion?tab=pipeline&saved=1");
+}
+
+// Parecidas: pesos, umbral y tabla de zonas vecinas de la inmobiliaria. Va en organizations.metadata.parecidas.
+// «Volver al borrador» borra la tabla guardada: el agente usa de nuevo la generada desde las zonas cargadas.
+export async function saveSimilarSettings(formData: FormData) {
+  const session = await requireRole("admin");
+  if (!session) redirect("/");
+  const num = (key: string, fallback: number) => {
+    const raw = String(formData.get(key) ?? "").trim().replace(",", ".");
+    const n = Number(raw);
+    return raw !== "" && Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : fallback;
+  };
+  const pesos = Object.fromEntries(SIMILARITY_KEYS.map((k) => [k, num(`peso_${k}`, DEFAULT_SIMILARITY_WEIGHTS[k])]));
+  if (Object.values(pesos).every((v) => v === 0)) {
+    redirect("/configuracion?tab=global&error=" + encodeURIComponent("Parecidas: al menos un peso tiene que ser mayor que 0."));
+  }
+  const parecidas = {
+    pesos,
+    umbral: num("umbral", DEFAULT_SIMILARITY_THRESHOLD),
+    zonasVecinas: formData.get("accion") === "borrador" ? null : parseNeighborTable(String(formData.get("zonasVecinas") ?? "").slice(0, 60_000)),
+  };
+
+  await getDb()
+    .update(organizations)
+    .set({ metadata: sql`coalesce(${organizations.metadata}, '{}'::jsonb) || ${JSON.stringify({ parecidas })}::jsonb`, updatedAt: sql`now()` })
+    .where(eq(organizations.id, session.organizationId));
+
+  revalidatePath("/configuracion");
+  redirect("/configuracion?tab=global&saved=parecidas");
 }
 
 // Aviso de visitas al corredor: WhatsApp de respaldo (propiedades sin corredor) y plantilla de utilidad aprobada

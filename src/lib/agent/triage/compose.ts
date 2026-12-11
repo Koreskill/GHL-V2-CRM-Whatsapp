@@ -5,7 +5,31 @@ import { reportIncident } from "@/lib/incidents/report";
 import type { ResolvedAgentConfig } from "../config";
 import { FIRST_REPLY_ROUTES, pickFirstStep } from "../first-replies";
 import { buildSummary, handoffReply, mentionsProperty, offerFor, shouldOfferVisit, visitAcceptance, withVisitOffer } from "./broker-handoff";
-import { detectOperation, extractAmounts, loadOfferableCatalog, normalize, type CatalogProperty } from "./catalog-search";
+import { eq, sql } from "drizzle-orm";
+import { getDb } from "@/db";
+import { organizations } from "@/db/schema";
+import {
+  detectOperation,
+  draftNeighborTable,
+  extractAmounts,
+  findReferencedProperties,
+  loadOfferableCatalog,
+  loadUnavailableCatalog,
+  normalize,
+  type CatalogProperty,
+} from "./catalog-search";
+import {
+  detectAdjustments,
+  hasRelativeAdjustment,
+  isGoBack,
+  isOnlyZoneChange,
+  isSeeMore,
+  isSimilarReply,
+  looksLikeReference,
+  planSimilar,
+  readSimilarSettings,
+  type SimilarTrigger,
+} from "./similar";
 import { buildTriageContext, stateForDecision, type TriageContext } from "./context";
 import { extractProfileFields, type ExtractedFields } from "./extract";
 import { generateReply, type GeneratedReply } from "./generate";
@@ -20,7 +44,7 @@ import {
   type Intent,
   type Urgency,
 } from "./questions";
-import { buildCriteria, retrieve, type ProfileSnapshot, type Retrieval } from "./retrieval";
+import { buildCriteria, mentionsSomethingNew, retrieve, type ProfileSnapshot, type Retrieval } from "./retrieval";
 import { routeFor, type Route, type RoutingPolicy, type RoutingResult } from "./routes";
 import { applyTags, markPropertyInterest, readTagDecisions } from "./tags";
 import { recomputeScores } from "@/lib/scoring/store";
@@ -105,7 +129,7 @@ export type ComposeResult = {
    * Cómo salió la respuesta: del modelo, del modelo tras corregirse, armada por código o, en «derivacion», el
    * texto fijo que contesta al «sí» de la oferta de visita (verdadero por construcción: sale sin revisión).
    */
-  source: "modelo" | "modelo_corregido" | "modelo_respaldo" | "determinista" | "derivacion" | null;
+  source: "modelo" | "modelo_corregido" | "modelo_respaldo" | "determinista" | "derivacion" | "parecidas" | null;
   /** Paso del guion de primeras respuestas que guió esta respuesta (empieza en 1), o null. */
   firstReply: { step: number; total: number } | null;
   error: string | null;
@@ -315,6 +339,20 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
     if (res.success) extracted = res.fields;
   }
 
+  // Ajustes relativos («con un dormitorio más», «más barato», «en otra zona»): el extractor los lee como datos
+  // absolutos (dormitorios: 1) y quedarían en el perfil para siempre. Esos campos se descartan en este turno.
+  const adjustments = routing.handoff ? [] : detectAdjustments(text, catalog);
+  if (hasRelativeAdjustment(adjustments)) {
+    const kinds = new Set(adjustments.map((a) => a.kind));
+    extracted = {
+      ...extracted,
+      ...(kinds.has("dormitorios") ? { dormitorios: undefined, ambientes: undefined } : {}),
+      ...(kinds.has("mas_barato") ? { presupuesto_min: undefined, presupuesto_max: undefined } : {}),
+      ...(kinds.has("mas_grande") ? { superficie_min: undefined } : {}),
+      ...(kinds.has("otra_zona") ? { zonas: undefined } : {}),
+    };
+  }
+
   if (contactId) {
     // La operación que se GUARDA es la del último mensaje, no la que Jev deduce de toda la
     // conversación: si el cliente venía por alquiler y ahora pregunta por venta, el perfil tiene
@@ -366,7 +404,8 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
     text,
     catalog,
     criteria,
-    shownIds: [...ctx.propiedadesDeInteres.map((p) => p.id), ...shownNetwork],
+    // La última página de parecidas va primero y en su orden: «me interesa la 2» es la ficha 2.
+    shownIds: [...new Set([...(ctx.parecidas?.ultima ?? []), ...ctx.propiedadesDeInteres.map((p) => p.id), ...shownNetwork])],
   });
 
   // Hay rutas donde NO se muestran propiedades del catálogo:
@@ -453,6 +492,83 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
       !routing.handoff && !NO_LISTING_ROUTES.includes(routing.route) && (routing.route === "coordinar_visita" || classification.containsVisitRequest >= policy.visitThreshold);
     if (asksAgent) return networkHandoff(single, "Pidió hablar con un agente por una propiedad de la red", "hablar con un agente por esta propiedad", "Pidió hablar con un agente por esta propiedad.");
     if (asksVisit) return networkHandoff(single, "Pidió visitar una propiedad de la red", "visitarla", "Pidió visitar esta propiedad.");
+  }
+
+  // ── Parecidas: lo pedido no está (reservada, ya no está o nada coincide) o ajusta una búsqueda anterior ──
+  // Respuesta armada por código: el porcentaje, lo que cambia y el link salen del cálculo, no del modelo. Una oferta
+  // («¿me la dejan más barata?») no es un ajuste: sigue el flujo normal.
+  if (!noListings && classification.makesOffer < 0.6) {
+    const state = ctx.parecidas && isSimilarReply(lastBotMessage) ? ctx.parecidas : null;
+    const relative = hasRelativeAdjustment(adjustments) || adjustments.some((a) => a.kind === "caracteristica");
+    let trigger: SimilarTrigger | null = null;
+    if (state && isGoBack(text)) trigger = { kind: "volver" };
+    else if (state && isSeeMore(text, lastBotMessage)) trigger = { kind: "ver_mas" };
+    else if (state && (relative || isOnlyZoneChange(text, adjustments))) trigger = { kind: "ajuste", adjustments, base: null };
+    else if (relative) {
+      // Sin búsqueda de parecidas en curso, la base es la última propiedad mostrada.
+      const base =
+        (lastBotMessage ? catalog.find((p) => mentionsProperty(lastBotMessage, p)) : undefined) ??
+        (retrieval.mode === "conversacion" ? retrieval.offered[0]?.property : undefined);
+      if (base) trigger = { kind: "ajuste", adjustments, base };
+    }
+    if (!trigger) {
+      const ref = retrieval.mode === "referencia" && retrieval.offered.length === 1 ? retrieval.offered[0].property : null;
+      if (ref?.status === "reservada") trigger = { kind: "reservada", property: ref };
+      else if (retrieval.mode !== "referencia" && looksLikeReference(text)) {
+        // Solo con una señal fuerte (link, código o título): «esa ya se vendió» no puede salir de una búsqueda.
+        const gone = findReferencedProperties(text, await loadUnavailableCatalog(organizationId).catch(() => []));
+        if (gone.length === 1 && (gone[0].score >= 100 || gone[0].signals.includes("titulo"))) trigger = { kind: "no_disponible", property: gone[0].property };
+      }
+      if (
+        !trigger &&
+        retrieval.mode === "busqueda" &&
+        retrieval.totalExact === 0 &&
+        (SEARCH_ROUTES.includes(routing.route) || mentionsSomethingNew(text, catalog))
+      ) {
+        trigger = { kind: "sin_coincidencia" };
+      }
+    }
+
+    if (trigger) {
+      const [org] = await getDb().select({ name: organizations.name, metadata: organizations.metadata }).from(organizations).where(eq(organizations.id, organizationId));
+      const settings = readSimilarSettings(org?.metadata);
+      const plan = planSimilar({
+        trigger,
+        state,
+        criteria,
+        catalog,
+        settings,
+        neighbors: settings.neighbors ?? draftNeighborTable(catalog),
+        shownIds: [...ctx.propiedadesDeInteres.map((p) => p.id), ...shownNetwork],
+        channel,
+        ownName: org?.name ?? null,
+      });
+      if (plan) {
+        // Estado de la búsqueda para «ver más» y los ajustes. Merge de primer nivel: no pisa atribución ni derivaciones.
+        await getDb()
+          .execute(
+            sql`update conversations set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('parecidas', ${JSON.stringify(plan.state)}::jsonb)
+                where id = ${conversationId} and organization_id = ${organizationId}`,
+          )
+          .catch(() => {});
+        const page = plan.page.map((h) => h.property);
+        return {
+          ...empty,
+          disposition: "responder",
+          text: plan.text,
+          shownPropertyIds: ownIds(plan.page),
+          shownNetworkListingIds: networkIds(plan.page),
+          classification,
+          routing,
+          retrieval: {
+            ...retrieval,
+            offered: plan.page.map((h, i) => ({ ref: `P${i + 1}`, property: page[i], alternativa: true, motivo: [`${h.percent} % parecida`] })),
+          },
+          handoffReason: null,
+          source: "parecidas",
+        };
+      }
+    }
   }
 
   const offeredForTurn = noListings ? { ...retrieval, offered: [], totalExact: 0, totalAlternatives: 0 } : retrieval;
@@ -733,6 +849,9 @@ function intentOperation(intent: Intent): string | null {
   if (intent === "rent" || intent === "owner_rent") return "alquiler";
   return null;
 }
+
+/** Rutas de búsqueda: sin coincidencia exacta, se ofrecen las parecidas con su porcentaje. */
+const SEARCH_ROUTES: readonly Route[] = ["busqueda_compra", "busqueda_alquiler", "ficha_propiedad"];
 
 /** Rutas donde la persona habla de SU propiedad: no se le muestran las del catálogo. */
 const NO_LISTING_ROUTES: readonly Route[] = ["tasacion", "captacion_propietario"];

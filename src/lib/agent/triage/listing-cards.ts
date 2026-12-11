@@ -1,5 +1,5 @@
 import type { Channel } from "@/db/schema";
-import type { CatalogProperty } from "./catalog-search";
+import { FEATURE_LABEL, featuresOf, type CatalogProperty, type SimilarHit, type SimilaritySeed } from "./catalog-search";
 
 /**
  * Fichas de propiedades armadas por el CÓDIGO, no por el modelo.
@@ -83,6 +83,64 @@ export function renderCards(selected: CatalogProperty[], channel: Channel): stri
     .slice(0, 3)
     .map((p) => renderCard(p, channel))
     .join("\n\n");
+}
+
+/**
+ * Ficha corta de una parecida: «NN % parecida», qué cambia en palabras, quién la tiene y el link. Todo sale de la
+ * base y del cálculo de `similarity`; el modelo no escribe nada de esto.
+ */
+export function renderSimilarCard(
+  n: number,
+  hit: SimilarHit,
+  seed: SimilaritySeed,
+  channel: Channel,
+  ownName: string | null,
+): string {
+  const p = hit.property;
+  const title = p.title?.trim() || `${TYPE_LABEL[p.propertyType] ?? "Propiedad"} en ${p.zone ?? "zona a consultar"}`;
+  const facts: string[] = [];
+
+  if (p.zone) {
+    // «Cadaques (Funes Hills)» se lee «Cadaques, Funes Hills» para no anidar paréntesis.
+    const zone = p.zone.replace(/\s*\(([^)]*)\)\s*$/, ", $1");
+    // Después de «¿y en otra zona?» las vecinas pasan a ser la zona buscada: se las sigue llamando vecinas.
+    const misma = seed.excludeZones.length ? `Zona vecina (${zone})` : `Misma zona (${zone})`;
+    facts.push(hit.zoneRelation === "misma" ? misma : hit.zoneRelation === "vecina" ? `Zona vecina (${zone})` : `En ${zone}`);
+  }
+  if (seed.propertyTypes.length && !seed.propertyTypes.includes(p.propertyType)) facts.push(`Es ${TYPE_LABEL[p.propertyType] ?? p.propertyType}`);
+
+  let price = formatPrice(p.price, p.currency);
+  if (p.price !== null && seed.priceCap === null && seed.price !== null && seed.price > 0) {
+    const d = (p.price - seed.price) / seed.price;
+    if (Math.abs(d) >= 0.03) price += ` (${Math.round(Math.abs(d) * 100)} % ${d > 0 ? "más" : "menos"})`;
+  } else if (p.price !== null && seed.priceMax !== null && p.price > seed.priceMax) {
+    price += " (un poco arriba de tu presupuesto)";
+  }
+  facts.push(price);
+
+  if (p.bedrooms !== null && p.bedrooms > 0) {
+    const ref = seed.bedroomsExact ?? seed.bedrooms;
+    const d = ref !== null ? p.bedrooms - ref : seed.bedroomsMin !== null && p.bedrooms < seed.bedroomsMin ? p.bedrooms - seed.bedroomsMin : 0;
+    facts.push(`${p.bedrooms} dorm.${d ? ` (${Math.abs(d)} ${d > 0 ? "más" : "menos"})` : ""}`);
+  }
+  if (seed.bathrooms !== null && p.bathrooms !== null && p.bathrooms < seed.bathrooms) {
+    facts.push(plural(seed.bathrooms - p.bathrooms, "baño menos", "baños menos"));
+  }
+  if (p.areaM2 !== null && p.areaM2 > 0) facts.push(`${p.areaM2} m²`);
+  const wanted = [...new Set([...seed.features, ...seed.required])];
+  if (wanted.length) {
+    const has = featuresOf(p);
+    for (const f of wanted) if (has.has(f)) facts.push(FEATURE_LABEL[f]);
+  }
+  if (p.status === "reservada") facts.push("⚠️ reservada");
+
+  const owner = p.network?.ownerName ?? ownName;
+  const link = p.sourceUrl ?? p.coverUrl ?? p.galleryUrls[0] ?? p.tour360Url ?? p.videoUrl;
+  const who = [owner ? `La tiene ${owner}` : null, link].filter(Boolean).join(" → ");
+
+  return [`${n}) ${bold(title, channel)} · ${hit.percent} % parecida`, `   ${facts.join(" · ")}`, who ? `   ${who}` : null]
+    .filter(Boolean)
+    .join("\n");
 }
 
 /**
