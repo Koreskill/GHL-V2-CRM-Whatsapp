@@ -558,19 +558,19 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
                 where id = ${conversationId} and organization_id = ${organizationId}`,
           )
           .catch(() => {});
-        const page = plan.page.map((h) => h.property);
+        // Otros tipos de la misma operación van sin porcentaje; las parecidas, con el suyo.
+        const offered = plan.offered
+          ? plan.offered.map((property, i) => ({ ref: `P${i + 1}`, property, alternativa: true, motivo: ["misma operación, otro tipo"] }))
+          : plan.page.map((h, i) => ({ ref: `P${i + 1}`, property: h.property, alternativa: true, motivo: [`${h.percent} % parecida`] }));
         return {
           ...empty,
           disposition: "responder",
           text: plan.text,
-          shownPropertyIds: ownIds(plan.page),
-          shownNetworkListingIds: networkIds(plan.page),
+          shownPropertyIds: ownIds(offered),
+          shownNetworkListingIds: networkIds(offered),
           classification,
           routing,
-          retrieval: {
-            ...retrieval,
-            offered: plan.page.map((h, i) => ({ ref: `P${i + 1}`, property: page[i], alternativa: true, motivo: [`${h.percent} % parecida`] })),
-          },
+          retrieval: { ...retrieval, offered },
           handoffReason: null,
           source: "parecidas",
         };

@@ -25,8 +25,9 @@ export type LabScenario = {
   /**
    * «reservar»: solo dentro de la corrida, una propiedad del catálogo (con título único y con más parecidas posibles;
    * propia primero, si no de la red) pasa a reservada, y su título reemplaza a {titulo} en los mensajes. La base no cambia.
+   * «sin_casas_alquiler»: solo dentro de la corrida, se sacan del catálogo las casas en alquiler. La base no cambia.
    */
-  prepare?: "reservar";
+  prepare?: "reservar" | "sin_casas_alquiler";
   turns: { client: string; expect?: TurnExpect }[];
 };
 
@@ -192,14 +193,37 @@ export const LAB_SCENARIOS: LabScenario[] = [
   {
     key: "parecidas_nada",
     title: "Parecidas: nada sobre el umbral",
-    checks: "Si ninguna llega al umbral (60 %), no muestra fichas: «No tengo algo parecido ahora. ¿Probamos con otra zona o presupuesto?».",
+    checks:
+      "Si ninguna llega al umbral (60 %), no muestra parecidas: dice lo que buscó («Oficinas en venta … no tengo ahora») y muestra otros tipos en venta o nombra lo que hay. Con la casilla de otros tipos apagada, «No tengo algo parecido ahora…».",
     turns: [
       {
         client: "Busco comprar una oficina en Ushuaia, tengo hasta 5 mil dólares",
         expect: {
           disposition: ["responder"],
-          require: [{ pattern: /No tengo algo parecido|no tengo (?:nada|propiedades)/i, why: "Tenía que decir que no hay nada parecido" }],
+          require: [{ pattern: /no tengo ahora|No tengo algo parecido|no tengo (?:nada|propiedades)/i, why: "Tenía que decir que no hay nada parecido" }],
           forbid: [{ pattern: /% parecida/, why: "Mostró parecidas debajo del umbral" }],
+        },
+      },
+    ],
+  },
+  // ── Otros tipos de la misma operación (11/12): sin coincidencia ni parecidas ──
+  {
+    key: "otros_tipos_alquiler",
+    title: "Sin casas en alquiler: otros tipos",
+    checks:
+      "Con el catálogo de la corrida sin casas en alquiler: dice lo buscado («Casas en alquiler no tengo ahora»), manda hasta 3 en alquiler de otro tipo (o nombra lo que hay) y pregunta por lo que sí hay. No pregunta zona ni presupuesto (no los dio) ni muestra ventas.",
+    prepare: "sin_casas_alquiler",
+    turns: [
+      {
+        client: "Qué casas en alquiler tenés disponibles?",
+        expect: {
+          disposition: ["responder"],
+          require: [{ pattern: /Casas en alquiler\b[^.]*no tengo ahora/, why: "No dijo lo que buscó" }],
+          forbid: [
+            { pattern: /No tengo algo parecido/, why: "Usó la frase genérica" },
+            { pattern: /otra zona|presupuesto/i, why: "Preguntó zona o presupuesto que no dio" },
+            { pattern: /^Venta · /m, why: "Mostró una venta en una búsqueda de alquiler" },
+          ],
         },
       },
     ],

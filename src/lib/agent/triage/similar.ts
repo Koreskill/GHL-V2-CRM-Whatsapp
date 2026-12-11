@@ -11,6 +11,7 @@ import {
   findSimilar,
   neighborZonesOf,
   normalize,
+  searchCatalog,
   seedFromCriteria,
   seedFromProperty,
   type CatalogProperty,
@@ -21,7 +22,7 @@ import {
   type SimilaritySeed,
   type SimilarityWeights,
 } from "./catalog-search";
-import { formatPrice, renderSimilarCard } from "./listing-cards";
+import { formatPrice, renderCards, renderSimilarCard } from "./listing-cards";
 import { detectZones } from "./retrieval";
 
 /**
@@ -40,6 +41,8 @@ export type SimilarSettings = {
   threshold: number;
   /** Null = sin revisar: se usa el borrador generado desde las zonas cargadas. */
   neighbors: NeighborTable | null;
+  /** Sin coincidencia ni parecidas, ofrecer otros tipos de la misma operación. Sin guardar = prendido. */
+  otherTypes: boolean;
 };
 
 const MAX_TABLE_ZONES = 400;
@@ -56,7 +59,7 @@ export function readSimilarSettings(metadata: unknown): SimilarSettings {
   }
   const u = Number(raw.umbral);
   const threshold = raw.umbral !== undefined && raw.umbral !== null && Number.isFinite(u) ? Math.max(0, Math.min(100, Math.round(u))) : DEFAULT_SIMILARITY_THRESHOLD;
-  return { weights, threshold, neighbors: readNeighborTable(raw.zonasVecinas) };
+  return { weights, threshold, neighbors: readNeighborTable(raw.zonasVecinas), otherTypes: raw.otrosTipos !== false };
 }
 
 function readNeighborTable(value: unknown): NeighborTable | null {
@@ -225,7 +228,88 @@ export type SimilarTrigger =
   | { kind: "ver_mas" }
   | { kind: "volver" };
 
-export type SimilarPlan = { text: string; page: SimilarHit[]; state: SimilarState; applied: string[] };
+export type SimilarPlan = {
+  text: string;
+  page: SimilarHit[];
+  state: SimilarState;
+  applied: string[];
+  /** Fichas de otros tipos (sin porcentaje): reemplazan a `page` en lo mostrado. */
+  offered?: CatalogProperty[];
+};
+
+// ─── Otros tipos de la misma operación (CEO, 11/12) ─────────────────────────
+
+const TYPE_WORDS: Record<string, { one: string; many: string; a: string }> = {
+  departamento: { one: "departamento", many: "departamentos", a: "un" },
+  casa: { one: "casa", many: "casas", a: "una" },
+  ph: { one: "PH", many: "PH", a: "un" },
+  terreno: { one: "terreno", many: "terrenos", a: "un" },
+  local: { one: "local", many: "locales", a: "un" },
+  oficina: { one: "oficina", many: "oficinas", a: "una" },
+  cochera: { one: "cochera", many: "cocheras", a: "una" },
+  otro: { one: "propiedad", many: "propiedades", a: "una" },
+};
+const OPERATION_WORDS: Record<string, string> = { venta: "en venta", alquiler: "en alquiler", temporario: "en alquiler temporario" };
+const typeWords = (t: string) => TYPE_WORDS[t] ?? { one: t, many: t, a: "" };
+const opWords = (o: string) => OPERATION_WORDS[o] ?? `en ${o}`;
+const joinWith = (xs: string[], last: string) => (xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} ${last} ${xs[xs.length - 1]}`);
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const money = (n: number, currency: string | null) => (currency ? formatPrice(n, currency) : n.toLocaleString("es-AR", { maximumFractionDigits: 0 }));
+
+/** Lo buscado en palabras: «casas en alquiler en Fisherton hasta $ 400.000». Solo lo que la persona dio. */
+export function describeSearch(c: SearchCriteria): string {
+  const parts = [joinWith(c.propertyTypes.map((t) => typeWords(t).many), "o") || "propiedades"];
+  if (c.operation) parts.push(opWords(c.operation));
+  if (c.zones.length) parts.push(`en ${joinWith(c.zones, "o")}`);
+  if (c.bedroomsMin !== null) parts.push(`con ${c.bedroomsMin} ${c.bedroomsMin === 1 ? "dormitorio" : "dormitorios"} o más`);
+  if (c.priceMax !== null) parts.push(`hasta ${money(c.priceMax, c.currency)}`);
+  else if (c.priceMin !== null) parts.push(`desde ${money(c.priceMin, c.currency)}`);
+  return parts.join(" ");
+}
+
+/**
+ * Sin coincidencia ni parecidas: dice lo buscado y ofrece hasta 3 de la misma operación de otro tipo (`searchCatalog`
+ * sin el tipo). Si tampoco hay, nombra lo que sí hay, contado del catálogo. El cierre es cierto por construcción: el
+ * tipo sale de las fichas mandadas, «¿o buscás casa en venta?» solo si la hay, zona o presupuesto solo si los dio.
+ */
+export function planOtherTypes(criteria: SearchCriteria, catalog: CatalogProperty[], excludeIds: string[], channel: Channel): { text: string; offered: CatalogProperty[] } {
+  const { operation: op, propertyTypes: wanted } = criteria;
+  const asked = `${cap(describeSearch(criteria))} no tengo ahora.`;
+  const exclude = new Set(excludeIds);
+  const hits =
+    op && wanted.length
+      ? searchCatalog({ ...criteria, propertyTypes: [] }, catalog.filter((p) => !exclude.has(p.id)), SIMILAR_PAGE).hits.map((h) => h.property)
+      : [];
+
+  const extras: string[] = [];
+  const otherOp = op ? catalog.find((p) => p.operation !== op && wanted.includes(p.propertyType))?.operation : undefined;
+  if (otherOp) extras.push(`buscás ${joinWith(wanted.map((t) => typeWords(t).one), "o")} ${opWords(otherOp)}`);
+  const zone = criteria.zones.length > 0;
+  const budget = criteria.priceMax !== null || criteria.priceMin !== null;
+  if (zone || budget) extras.push(zone && budget ? "probamos con otra zona o presupuesto" : zone ? "probamos en otra zona" : "probamos con otro presupuesto");
+  const ask = (first: string | null) => `¿${cap(joinWith([first, ...extras].filter((x): x is string => Boolean(x)), "o"))}?`;
+
+  if (hits.length) {
+    const types = [...new Set(hits.map((p) => p.propertyType))];
+    const one = types.length === 1 && !wanted.includes(types[0]) ? typeWords(types[0]) : null;
+    const where = hits.some((p) => p.network) ? " que hay en la red" : "";
+    const head = `${asked} Te paso otras opciones ${opWords(op!)}${where}:`;
+    return { text: `${head}\n\n${renderCards(hits, channel)}\n\n${ask(one ? `te sirve ${`${one.a} ${one.one}`.trim()}` : "te sirve alguna de estas")}`, offered: hits };
+  }
+
+  // Lo que sí hay, por operación (la pedida primero) y los 3 tipos con más fichas.
+  const byOp = new Map<string, Map<string, number>>();
+  for (const p of catalog) {
+    const types = byOp.get(p.operation) ?? new Map<string, number>();
+    types.set(p.propertyType, (types.get(p.propertyType) ?? 0) + 1);
+    byOp.set(p.operation, types);
+  }
+  const have = [...byOp.entries()]
+    .sort(([a], [b]) => Number(b === op) - Number(a === op))
+    .map(([o, types]) => `${joinWith([...types.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([t]) => typeWords(t).many), "y")} ${opWords(o)}`);
+  if (!have.length) return { text: `${asked} Por ahora no tengo otras propiedades para ofrecerte.`, offered: [] };
+  return { text: `${asked} Tengo ${have.join(", y ")}. ${ask(extras.length ? null : "te interesa alguna de esas opciones")}`, offered: [] };
+}
 
 /**
  * Aplica los ajustes al punto de partida. La base de «± 1», «más barato» y «más grande» es el punto de partida
@@ -343,6 +427,11 @@ export function planSimilar(input: {
   const nextState: SimilarState = { v: 1, origen, seed, mostradas, ultima: page.map((h) => h.property.id), hayMas: hasMore, at: new Date().toISOString() };
 
   if (!page.length) {
+    // «Casas en alquiler no tengo ahora» + otros tipos de la misma operación (o lo que sí hay), en vez del fijo.
+    if (trigger.kind === "sin_coincidencia" && settings.otherTypes) {
+      const other = planOtherTypes(input.criteria, catalog, [...exclude], input.channel);
+      return { text: other.text, page, offered: other.offered, state: { ...nextState, ultima: state?.ultima ?? [] }, applied };
+    }
     const none = trigger.kind === "ver_mas" ? NO_MORE_SIMILAR : NO_SIMILAR;
     // «Esa casa ya se reservó 😕 No tengo algo parecido ahora…». Con ajustes, se dice qué se buscó.
     const lead = trigger.kind === "ajuste" || trigger.kind === "reservada" || trigger.kind === "no_disponible" ? intro : null;

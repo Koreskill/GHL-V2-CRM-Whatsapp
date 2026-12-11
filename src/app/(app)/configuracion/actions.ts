@@ -179,6 +179,8 @@ export async function saveSimilarSettings(formData: FormData) {
     pesos,
     umbral: num("umbral", DEFAULT_SIMILARITY_THRESHOLD),
     zonasVecinas: formData.get("accion") === "borrador" ? null : parseNeighborTable(String(formData.get("zonasVecinas") ?? "").slice(0, 60_000)),
+    // Casilla: sin marcar no se envía.
+    otrosTipos: formData.get("otrosTipos") === "on",
   };
 
   await getDb()
