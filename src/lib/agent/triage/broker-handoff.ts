@@ -8,33 +8,64 @@ import { normalize } from "./catalog-search";
  * Todo lo de acá es PURO (sin base ni red): lo usan `compose.ts` (qué se contesta), `broker-notify.ts`
  * (qué se le manda al corredor) y la simulación `scripts/simular-derivacion.ts`.
  *
- * Flujo: la ficha de UNA propiedad propia sale con la oferta de visita al final (la agrega el código, no el
- * modelo). Si la persona contesta que sí, el código lo reconoce sin depender del clasificador, contesta que un
- * agente lo va a contactar y `run.ts` le avisa al corredor por WhatsApp con el historial. La conversación queda
- * marcada en `conversations.metadata.derivaciones[<propertyId>]` y esa visita no se vuelve a ofrecer.
+ * Flujo: la ficha de UNA propiedad sale con la oferta al final (la agrega el código, no el modelo). Si la persona
+ * contesta que sí, el código lo reconoce sin depender del clasificador, contesta que un agente lo va a contactar y
+ * `run.ts` le avisa al corredor por WhatsApp con el historial. La conversación queda marcada en
+ * `conversations.metadata.derivaciones[<id>]` y esa visita no se vuelve a ofrecer.
+ *
+ * Propiedades de la red (etapa e1 de Cowin, 11/12): el id es el de la PUBLICACIÓN. La oferta es «¿Te paso con el
+ * agente que la tiene?», el acuse nombra a la inmobiliaria dueña y el aviso sale desde el número del bot hacia el
+ * corredor de la propiedad de origen o el respaldo de la dueña (`broker-notify.ts`).
  */
 
 // ─── Oferta de visita ───────────────────────────────────────────────────────
 
 export const VISIT_OFFER = "¿Querés coordinar una visita para conocerla?";
+/** Propiedad de la red: la tiene otra inmobiliaria, así que se ofrece pasarle el contacto a su agente. */
+export const NETWORK_OFFER = "¿Te paso con el agente que la tiene?";
+
+type NetworkInfo = { ownerName: string; networkName: string };
+
+/** La oferta que corresponde a la propiedad: visita (propia) o pasarlo con el agente de la dueña (red). */
+export const offerFor = (p: { network?: NetworkInfo | null }) => (p.network ? NETWORK_OFFER : VISIT_OFFER);
 
 /** Respuesta al «sí». Sin canal ni plazo: el corredor puede escribirle o llamarlo, y nadie definió tiempos. */
 export const HANDOFF_CONFIRMATION = "¡Perfecto! Un agente de la inmobiliaria se va a poner en contacto con vos para coordinar la visita.";
 export const HANDOFF_ALREADY = "El agente que lleva la propiedad ya tiene tus datos y se va a poner en contacto con vos para coordinar la visita.";
 
+/** Acuse al prospecto de una propiedad de la red: nombra a la inmobiliaria que lo va a contactar y a la red. */
+export const networkHandoffReply = (n: NetworkInfo, already = false) =>
+  already
+    ? `${n.ownerName} ya tiene tus datos y te va a escribir para coordinar.`
+    : `¡Perfecto! Le paso tus datos a ${n.ownerName}, la inmobiliaria de la red ${n.networkName} que tiene esta propiedad. Te van a escribir para coordinar.`;
+
+/** Texto fijo al derivar: el de siempre para una propiedad propia, el que nombra a la dueña para una de la red. */
+export const handoffReply = (p: { network?: NetworkInfo | null }, already: boolean) =>
+  p.network ? networkHandoffReply(p.network, already) : already ? HANDOFF_ALREADY : HANDOFF_CONFIRMATION;
+
 /** El texto ya habla de visitas: no se agrega la oferta otra vez. */
 export const mentionsVisit = (text: string) => /\b(visit|conocerla|conocerlo|ir a verla|pasar a verla)/.test(normalize(text));
 
-/** Agrega la oferta de visita al final del mensaje, si corresponde. */
-export function withVisitOffer(text: string, offer: boolean): string {
-  return offer ? [text, VISIT_OFFER].filter((p) => p && p.trim()).join("\n\n") : text;
+/** Agrega la oferta al final del mensaje, si corresponde. `true` = la de visita; un texto = esa oferta. */
+export function withVisitOffer(text: string, offer: boolean | string): string {
+  if (!offer) return text;
+  return [text, offer === true ? VISIT_OFFER : offer].filter((p) => p && p.trim()).join("\n\n");
 }
 
-/** El último mensaje del bot le ofrecía una visita. */
+/** El texto nombra esa propiedad: por su enlace o por su título (un título muy corto no alcanza para saberlo). */
+export const mentionsProperty = (text: string, p: { title: string | null; sourceUrl: string | null }) =>
+  Boolean((p.sourceUrl && text.includes(p.sourceUrl)) || (p.title && p.title.trim().length >= 10 && text.includes(p.title)));
+
+/** El último mensaje del bot le ofrecía una visita o pasarlo con el agente que tiene la propiedad. */
 export function offeredVisit(lastBotMessage: string | null): boolean {
   if (!lastBotMessage) return false;
   const n = normalize(lastBotMessage);
-  return n.includes(normalize(VISIT_OFFER)) || /\b(queres|te gustaria|te interesa|queres que)\b[^?]{0,60}\b(visita|verla|verlo|conocerla|conocerlo)\b/.test(n);
+  return (
+    n.includes(normalize(VISIT_OFFER)) ||
+    n.includes(normalize(NETWORK_OFFER)) ||
+    /\b(queres|te gustaria|te interesa|queres que)\b[^?]{0,60}\b(visita|verla|verlo|conocerla|conocerlo|te contacte|te escriba)\b/.test(n) ||
+    /\bte paso con (el|un|una|la) (agente|asesor|asesora)\b/.test(n)
+  );
 }
 
 const NEGATIVE = /^(no|nop|nah)\b|\b(todavia no|aun no|ahora no|por ahora no|mas adelante|lo pienso|lo voy a pensar|dejame pensar|pero)\b/;
@@ -62,18 +93,16 @@ export function pickOfferedProperty<P extends { id: string; title: string | null
   candidates: P[],
   lastBotMessage: string | null,
 ): P | null {
-  const inMessage = lastBotMessage
-    ? candidates.filter((p) => (p.sourceUrl && lastBotMessage.includes(p.sourceUrl)) || (p.title && lastBotMessage.includes(p.title)))
-    : [];
+  const inMessage = lastBotMessage ? candidates.filter((p) => mentionsProperty(lastBotMessage, p)) : [];
   if (inMessage.length === 1) return inMessage[0];
   return candidates.length === 1 ? candidates[0] : null;
 }
 
-type Offerable = { id: string; title: string | null; sourceUrl: string | null; network?: unknown };
+type Offerable = { id: string; title: string | null; sourceUrl: string | null; network?: NetworkInfo | null };
 
 /**
- * ¿Este mensaje es el «sí» a la visita que le ofrecimos? Devuelve la propiedad (propia, nunca de la red) y el texto
- * fijo a contestar, o null si no lo es o no está claro de cuál propiedad habla.
+ * ¿Este mensaje es el «sí» a la visita (o al «te paso con el agente») que le ofrecimos? Devuelve la propiedad (propia
+ * o de la red) y el texto fijo a contestar, o null si no lo es o no está claro de cuál propiedad habla.
  */
 export function visitAcceptance<P extends Offerable>(input: {
   text: string;
@@ -82,18 +111,15 @@ export function visitAcceptance<P extends Offerable>(input: {
   derived: ReadonlySet<string>;
 }): { property: P; already: boolean; reply: string } | null {
   if (!acceptsVisitOffer(input.text, input.lastBotMessage)) return null;
-  const property = pickOfferedProperty(
-    input.offered.filter((p) => !p.network),
-    input.lastBotMessage,
-  );
+  const property = pickOfferedProperty(input.offered, input.lastBotMessage);
   if (!property) return null;
   const already = input.derived.has(property.id);
-  return { property, already, reply: already ? HANDOFF_ALREADY : HANDOFF_CONFIRMATION };
+  return { property, already, reply: handoffReply(property, already) };
 }
 
 /**
- * La respuesta lleva la ficha de UNA propiedad propia todavía sin derivar y no habla ya de visitas: se ofrece. Una
- * sola vez por propiedad: si ya se le ofreció (y dijo que no, o preguntó otra cosa), no se repite en cada respuesta.
+ * La respuesta lleva la ficha de UNA propiedad (propia o de la red) todavía sin derivar y no habla ya de visitas: se
+ * ofrece. Una sola vez por propiedad: si ya se le ofreció (y dijo que no, o preguntó otra cosa), no se repite.
  */
 export function shouldOfferVisit(input: {
   selected: Offerable[];
@@ -104,10 +130,8 @@ export function shouldOfferVisit(input: {
   previousBotMessages: string[];
 }): boolean {
   const [only] = input.selected;
-  if (input.selected.length !== 1 || only.network || input.derived.has(only.id) || input.visitRequested || mentionsVisit(input.replyText)) return false;
-  const offeredBefore = input.previousBotMessages.some(
-    (m) => m.includes(VISIT_OFFER) && ((only.sourceUrl && m.includes(only.sourceUrl)) || (only.title && m.includes(only.title))),
-  );
+  if (input.selected.length !== 1 || input.derived.has(only.id) || input.visitRequested || mentionsVisit(input.replyText)) return false;
+  const offeredBefore = input.previousBotMessages.some((m) => (m.includes(VISIT_OFFER) || m.includes(NETWORK_OFFER)) && mentionsProperty(m, only));
   return !offeredBefore;
 }
 
@@ -173,6 +197,30 @@ export type Derivation = {
   at: string;
   messageId: string | null;
   error: string | null;
+  /**
+   * Solo si la propiedad es de la red (la clave es el id de la publicación): a qué inmobiliaria y propiedad de origen
+   * se derivó, y qué quedó registrado en cada inmobiliaria. Sin migración: vive en esta misma marca.
+   */
+  red?: NetworkMark | null;
+};
+
+export type NetworkMark = {
+  networkId: string;
+  networkName: string;
+  ownerOrganizationId: string;
+  ownerName: string;
+  /** Propiedad de origen, en la inmobiliaria dueña. */
+  propertyId: string;
+  registro: {
+    /** En la inmobiliaria del bot: presentación de la red con la visita solicitada, y su oportunidad. */
+    presentationId: string | null;
+    dealId: string | null;
+    /** En la dueña: contacto, oportunidad y visita «solicitada». */
+    ownerContactId: string | null;
+    ownerDealId: string | null;
+    ownerVisitId: string | null;
+    error: string | null;
+  } | null;
 };
 
 /** Ids de las propiedades cuya visita ya se derivó en esta conversación. */
@@ -187,9 +235,23 @@ export type HistoryLine = { de: "contacto" | "asistente" | "inmobiliaria"; texto
 
 export type BrokerMessageInput = {
   contacto: { nombre: string | null; celular: string | null; canal: string; usuario: string | null };
-  propiedad: { codigo: string | null; titulo: string | null; link: string | null };
+  propiedad: { codigo: string | null; titulo: string | null; link: string | null; precio?: string | null };
   resumen: string;
   historial: HistoryLine[];
+  /** Propiedad de la red: el aviso dice de qué red viene. */
+  red?: { networkName: string } | null;
+  /** Qué pidió: «visitarla», «hablar con un agente». */
+  quiere?: string | null;
+  /** De dónde llegó: el anuncio de Meta, si lo hay, y cuándo escribió por primera vez. */
+  origen?: string | null;
+  /** Temperatura del contacto, si ya está calificado. */
+  calificacion?: "frio" | "tibio" | "caliente" | null;
+};
+
+const TEMPERATURE: Record<NonNullable<BrokerMessageInput["calificacion"]>, string> = {
+  caliente: "🔥 caliente",
+  tibio: "🙂 tibia",
+  frio: "❄️ fría",
 };
 
 const WHO: Record<HistoryLine["de"], string> = { contacto: "Contacto", asistente: "Asistente", inmobiliaria: "Inmobiliaria" };
@@ -204,24 +266,41 @@ export function contactLine(c: BrokerMessageInput["contacto"]): string {
   return c.usuario ? `sin celular: escribió por ${c.canal} como ${c.usuario}` : `sin celular: escribió por ${c.canal}`;
 }
 
+/** «*WhatsApp:* +54… → wa.me» o «*Instagram:* @usuario»: cómo escribirle, con la etiqueta de su canal. */
+function reachLine(c: BrokerMessageInput["contacto"]): string {
+  const phone = normalizePhone(c.celular);
+  if (phone) return `*WhatsApp:* +${phone} → https://wa.me/${phone}`;
+  const canal = c.canal === "instagram" ? "Instagram" : c.canal;
+  return c.usuario ? `*${canal}:* ${c.usuario} (sin celular)` : `*Canal:* ${canal} (sin celular)`;
+}
+
 export const propertyLine = (p: BrokerMessageInput["propiedad"]) =>
   [p.titulo?.trim() || "Propiedad sin título", p.codigo ? `(código ${p.codigo})` : null].filter(Boolean).join(" ");
 
 /** Límite de WhatsApp para un texto: 4096. Se deja margen. */
 export const WHATSAPP_TEXT_MAX = 4000;
 
-/** El mensaje predeterminado para el corredor, en partes de hasta 4000 caracteres (el historial puede ser largo). */
+/**
+ * El aviso a la inmobiliaria (formato de la sección 4 del diseño de Cowin, sin franja horaria ni «RECIBIDO»), en partes
+ * de hasta 4000 caracteres (el historial puede ser largo). Nada inventado: cada línea opcional sale solo si hay dato.
+ */
 export function buildBrokerMessage(input: BrokerMessageInput): string[] {
+  const nombre = input.contacto.nombre?.trim();
   const head = [
-    "*Nuevo pedido de visita*",
-    `Contacto: ${input.contacto.nombre?.trim() || "sin nombre"}`,
-    `Celular: ${contactLine(input.contacto)}`,
-    `Propiedad: ${propertyLine(input.propiedad)}`,
-    `Link: ${input.propiedad.link ?? "sin enlace cargado"}`,
-    `Resumen: ${input.resumen}`,
+    input.red ? `🏠 *Nuevo interesado · Red ${input.red.networkName}*` : "🏠 *Nuevo pedido de visita*",
     "",
-    "*Conversación completa*",
-  ];
+    `*Contacto:* ${nombre ? `${nombre} (nombre de perfil)` : "sin nombre"}`,
+    reachLine(input.contacto),
+    input.quiere ? `*Quiere:* ${input.quiere}` : null,
+    `*Propiedad:* ${[propertyLine(input.propiedad), input.propiedad.precio].filter(Boolean).join(" · ")}`,
+    `*Ficha:* ${input.propiedad.link ?? "sin enlace cargado"}`,
+    input.origen ? `*Origen:* ${input.origen}` : null,
+    input.calificacion ? `*Calificación:* ${TEMPERATURE[input.calificacion]}` : null,
+    "",
+    `*Resumen:* ${input.resumen}`,
+    "",
+    "*Conversación*",
+  ].filter((l): l is string => l !== null);
   const lines = input.historial.map((m) => `[${when(m.at)}] ${WHO[m.de]}: ${m.texto.trim()}`);
 
   const parts: string[] = [];
@@ -249,6 +328,8 @@ export function buildSummary(input: {
   dormitorios: number | null;
   /** Primer mensaje del contacto en el hilo: qué preguntó al llegar. */
   consulta: string | null;
+  /** Qué pidió al final. Por defecto, visitarla. */
+  pedido?: string | null;
 }): string {
   const busca = [
     input.operacion === "venta" ? "comprar" : input.operacion === "alquiler" ? "alquilar" : input.operacion,
@@ -260,7 +341,7 @@ export function buildSummary(input: {
   const out = [
     busca.length ? `Busca ${busca.join(", ")}.` : null,
     input.consulta ? `Consultó: «${input.consulta.trim().slice(0, 160)}».` : null,
-    "Pidió visitar esta propiedad.",
+    input.pedido ?? "Pidió visitar esta propiedad.",
   ];
   return out.filter(Boolean).join(" ");
 }

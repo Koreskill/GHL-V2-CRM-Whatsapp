@@ -586,8 +586,9 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
       });
     }
 
-    // Pidió la visita de una propiedad propia: se le avisa al corredor a cargo por WhatsApp, con el historial. Ya se
-    // le contestó que un agente lo contacta; cómo salió el aviso queda en la campanita. El bot sigue activo.
+    // Pidió la visita (o un agente) de una propiedad propia o de la red: se le avisa al corredor a cargo, o a la
+    // inmobiliaria dueña, por WhatsApp desde este número, con el historial. Ya se le contestó quién lo contacta; cómo
+    // salió el aviso queda en la campanita. El bot sigue activo.
     if (composed.brokerHandoff) {
       const { deriveToBroker } = await import("../broker-notify");
       const broker = await deriveToBroker({
@@ -596,6 +597,7 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
         propertyId: composed.brokerHandoff.propertyId,
         summary: composed.brokerHandoff.summary,
         triggerMessageId: trigger.id,
+        quiere: composed.brokerHandoff.quiere,
       });
       record.handoffReason = [record.handoffReason, broker.detalle].filter(Boolean).join(". ");
     }

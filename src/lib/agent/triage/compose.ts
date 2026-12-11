@@ -4,7 +4,7 @@ import { resolveModel } from "@/lib/ai/openrouter";
 import { reportIncident } from "@/lib/incidents/report";
 import type { ResolvedAgentConfig } from "../config";
 import { FIRST_REPLY_ROUTES, pickFirstStep } from "../first-replies";
-import { buildSummary, shouldOfferVisit, visitAcceptance, withVisitOffer } from "./broker-handoff";
+import { buildSummary, handoffReply, mentionsProperty, offerFor, shouldOfferVisit, visitAcceptance, withVisitOffer } from "./broker-handoff";
 import { detectOperation, extractAmounts, loadOfferableCatalog, normalize, type CatalogProperty } from "./catalog-search";
 import { buildTriageContext, stateForDecision, type TriageContext } from "./context";
 import { extractProfileFields, type ExtractedFields } from "./extract";
@@ -97,9 +97,10 @@ export type ComposeResult = {
   visitRequest: { propertyId: string; note: string } | null;
   /**
    * La visita se le deriva al corredor a cargo (lo hace `run.ts` después de enviar, solo en automático). Null si
-   * no hay una propiedad propia clara o si esa visita ya se derivó en esta conversación.
+   * no hay una propiedad clara o si esa visita ya se derivó en esta conversación. Si la propiedad es de la red,
+   * `propertyId` es el id de la publicación y el aviso va a la inmobiliaria dueña.
    */
-  brokerHandoff: { propertyId: string; summary: string } | null;
+  brokerHandoff: { propertyId: string; summary: string; quiere: string } | null;
   /**
    * Cómo salió la respuesta: del modelo, del modelo tras corregirse, armada por código o, en «derivacion», el
    * texto fijo que contesta al «sí» de la oferta de visita (verdadero por construcción: sale sin revisión).
@@ -356,11 +357,16 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
     },
   });
 
+  // Lo ya mostrado: lo de la oportunidad (propias) y las publicaciones de la red cuyas fichas ya salieron en el hilo
+  // (no van a la oportunidad, son de otra inmobiliaria). Sin esto, «¿la puedo ver?» después de la ficha de una
+  // propiedad de la red no sabría de cuál habla.
+  const botTexts = ctx.historial.filter((m) => m.de === "inmobiliaria").map((m) => m.texto);
+  const shownNetwork = catalog.filter((p) => p.network && botTexts.some((t) => mentionsProperty(t, p))).map((p) => p.id);
   const retrieval = retrieve({
     text,
     catalog,
     criteria,
-    shownIds: ctx.propiedadesDeInteres.map((p) => p.id),
+    shownIds: [...ctx.propiedadesDeInteres.map((p) => p.id), ...shownNetwork],
   });
 
   // Hay rutas donde NO se muestran propiedades del catálogo:
@@ -373,8 +379,9 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
   // Último mensaje del bot: para no repetirlo textual y para saber si le ofrecimos una visita.
   const lastBotMessage = [...ctx.historial].reverse().find((m) => m.de === "inmobiliaria")?.texto ?? null;
   const derived = new Set(ctx.visitasDerivadas);
-  const summaryFor = () =>
+  const summaryFor = (pedido?: string) =>
     buildSummary({
+      pedido,
       operacion: retrieval.criteria.operation,
       tipos: retrieval.criteria.propertyTypes,
       zonas: retrieval.criteria.zones,
@@ -384,10 +391,40 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
       consulta: ctx.historial.find((m) => m.de === "contacto")?.texto ?? text,
     });
 
-  // ── Aceptó la visita que le ofrecimos ──
+  // Derivación de una propiedad de la red a su inmobiliaria dueña: respuesta fija que la nombra (verdadera por
+  // construcción, sale sin revisión) y el aviso lo manda `run.ts`. Si la ficha no salió antes en el hilo, va con ella.
+  const networkHandoff = (property: CatalogProperty, why: string, quiere: string, pedido: string): ComposeResult => {
+    const already = derived.has(property.id);
+    const card = shownNetwork.includes(property.id) ? "" : renderCards([property], channel);
+    return {
+      ...empty,
+      disposition: "responder",
+      text: [handoffReply(property, already), card].filter(Boolean).join("\n\n"),
+      shownNetworkListingIds: [property.id],
+      classification,
+      routing: { route: "coordinar_visita", reason: why, handoff: false },
+      retrieval,
+      notifyTeam: true,
+      brokerHandoff: already ? null : { propertyId: property.id, summary: summaryFor(pedido), quiere },
+      handoffReason: already
+        ? `Volvió a pedirlo: ya está derivado a ${property.network?.ownerName}`
+        : `${why}: se le pasa a ${property.network?.ownerName} (Red ${property.network?.networkName})`,
+      source: "derivacion",
+    };
+  };
+
+  // ── Aceptó la visita (o que lo pasemos con el agente) que le ofrecimos ──
   // Se reconoce en código, sin depender del clasificador: un «sí, dale» suelto puede salir con confianza baja
   // (ruta de aclaración) y quedar de borrador, y entonces el corredor nunca se entera. La respuesta es fija.
-  const accepted = routing.handoff ? null : visitAcceptance({ text, lastBotMessage, offered: retrieval.offered.map((o) => o.property), derived });
+  // Candidatas: lo que trajo la búsqueda y lo que nombra el último mensaje del bot (una ficha de la red mostrada).
+  const offeredCandidates = [
+    ...retrieval.offered.map((o) => o.property),
+    ...(lastBotMessage ? catalog.filter((p) => mentionsProperty(lastBotMessage, p) && !retrieval.offered.some((o) => o.property.id === p.id)) : []),
+  ];
+  const accepted = routing.handoff ? null : visitAcceptance({ text, lastBotMessage, offered: offeredCandidates, derived });
+  if (accepted?.property.network) {
+    return networkHandoff(accepted.property, "Aceptó que lo contacte la inmobiliaria que tiene la propiedad", "que lo contacten por esta propiedad (aceptó la oferta)", "Aceptó que lo contacte el agente que tiene la propiedad.");
+  }
   if (accepted) {
     const { property, already } = accepted;
     return {
@@ -400,10 +437,22 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
       retrieval,
       notifyTeam: true,
       visitRequest: { propertyId: property.id, note: `Aceptó la visita que le ofreció el agente: «${text.slice(0, 280)}»` },
-      brokerHandoff: already ? null : { propertyId: property.id, summary: summaryFor() },
+      brokerHandoff: already ? null : { propertyId: property.id, summary: summaryFor(), quiere: "visitarla" },
       handoffReason: already ? "Volvió a pedir la visita: ya está derivada al corredor" : "Aceptó la visita: se le avisa al corredor a cargo",
       source: "derivacion",
     };
+  }
+
+  // ── Pedido claro sobre UNA propiedad de la red ya identificada: visitarla o hablar con un agente ──
+  // Va directo a la inmobiliaria dueña. Solo con una propiedad clara (la nombró o es de la que se venía hablando);
+  // con varias, el bot pregunta cuál. Un reclamo o un tema delicado siguen yendo al equipo del bot.
+  const single = retrieval.mode === "referencia" || retrieval.mode === "conversacion" ? (retrieval.offered.length === 1 ? retrieval.offered[0].property : null) : null;
+  if (single?.network) {
+    const asksAgent = routing.route === "derivar_humano" && classification.intent === "human_request";
+    const asksVisit =
+      !routing.handoff && !NO_LISTING_ROUTES.includes(routing.route) && (routing.route === "coordinar_visita" || classification.containsVisitRequest >= policy.visitThreshold);
+    if (asksAgent) return networkHandoff(single, "Pidió hablar con un agente por una propiedad de la red", "hablar con un agente por esta propiedad", "Pidió hablar con un agente por esta propiedad.");
+    if (asksVisit) return networkHandoff(single, "Pidió visitar una propiedad de la red", "visitarla", "Pidió visitar esta propiedad.");
   }
 
   const offeredForTurn = noListings ? { ...retrieval, offered: [], totalExact: 0, totalAlternatives: 0 } : retrieval;
@@ -610,19 +659,22 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
       ? { propertyId: offeredForTurn.offered[0].property.id, note: `Lo que pidió el cliente: «${text.slice(0, 280)}»` }
       : null;
   // Pidió la visita por su cuenta («quiero verla»): también va al corredor, salvo que ya se le haya pasado.
-  const brokerHandoff = visitRequest && !derived.has(visitRequest.propertyId) ? { propertyId: visitRequest.propertyId, summary: summaryFor() } : null;
+  const brokerHandoff = visitRequest && !derived.has(visitRequest.propertyId) ? { propertyId: visitRequest.propertyId, summary: summaryFor(), quiere: "visitarla" } : null;
 
-  // Con la ficha de UNA propiedad propia, el mensaje termina ofreciendo la visita (la agrega el código: así el «sí»
-  // siguiente se reconoce sin depender del modelo). No se ofrece si ya está derivada, si ya la está pidiendo o si el
-  // texto ya habla de visitas.
+  // Con la ficha de UNA propiedad, el mensaje termina con la oferta (visita si es propia, «¿te paso con el agente que
+  // la tiene?» si es de la red): la agrega el código, así el «sí» siguiente se reconoce sin depender del modelo. No se
+  // ofrece si ya está derivada, si ya la está pidiendo o si el texto ya habla de visitas. Si dijo que le interesa la
+  // propiedad de la que se venía hablando, se ofrece aunque esta respuesta no lleve la ficha.
+  const interested = tagDecisions.interestedInShownProperty >= 0.6 && offeredForTurn.offered.length === 1;
+  const offerTarget = selected.length ? selected : interested ? offeredForTurn.offered : [];
   const offerVisit = shouldOfferVisit({
-    selected: selected.map((o) => o.property),
+    selected: offerTarget.map((o) => o.property),
     derived,
     visitRequested,
     replyText: reply.reply_text,
-    previousBotMessages: ctx.historial.filter((m) => m.de === "inmobiliaria").map((m) => m.texto),
+    previousBotMessages: botTexts,
   });
-  const finalText = withVisitOffer([reply.reply_text, cards].filter((part) => part && part.trim()).join("\n\n"), offerVisit);
+  const finalText = withVisitOffer([reply.reply_text, cards].filter((part) => part && part.trim()).join("\n\n"), offerVisit && offerFor(offerTarget[0].property));
   // Una propiedad de la red no se registra como visita propia: se avisa con quién hay que coordinar.
   const networkVisit =
     visitRequested && offeredForTurn.offered.length === 1 ? offeredForTurn.offered[0].property.network ?? null : null;
@@ -633,7 +685,7 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
     reply.handoff_reason ??
     (routing.route === "coordinar_visita" || classification.containsVisitRequest >= policy.visitThreshold
       ? networkVisit
-        ? `Pidió visitar una propiedad de la red (la comercializa ${networkVisit.ownerName}): hay que coordinar con esa inmobiliaria`
+        ? `Pidió visitar una propiedad de la red (la tiene ${networkVisit.ownerName}): hay que coordinar con esa inmobiliaria`
         : "Pidió visitar una propiedad: hay que coordinar día y hora"
       : routing.route === "tasacion"
         ? "Pidió una tasación"
