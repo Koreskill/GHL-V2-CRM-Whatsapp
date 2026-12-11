@@ -876,13 +876,14 @@ export async function loadOfferableCatalog(orgId: string, opts: { network?: bool
  * Propiedades propias que YA NO se ofrecen (vendidas, alquiladas, pausadas). Solo sirven de punto de partida para
  * buscar parecidas cuando alguien pregunta por una de ellas: nunca se muestran.
  */
-export async function loadUnavailableCatalog(orgId: string): Promise<CatalogProperty[]> {
-  return loadOwnCatalog(orgId, "no_ofrecibles");
+export async function loadUnavailableCatalog(orgId: string, opts: { network?: boolean } = {}): Promise<CatalogProperty[]> {
+  const [own, network] = await Promise.all([loadOwnCatalog(orgId, "no_ofrecibles"), opts.network ? loadNetworkCatalog(orgId, true) : []]);
+  return [...own, ...network];
 }
 
 /** Publicaciones de la red como propiedades ofrecibles. Solo lo que la proyección comparte: sin dirección ni notas. */
-async function loadNetworkCatalog(orgId: string): Promise<CatalogProperty[]> {
-  const offers = await listNetworkOffers(orgId);
+async function loadNetworkCatalog(orgId: string, unavailable = false): Promise<CatalogProperty[]> {
+  const offers = await listNetworkOffers(orgId, 300, { unavailable });
   return offers.map((o) => {
     const photos = o.photos.filter((u) => /^https:\/\//i.test(u));
     const link = o.presentationLink && /^https:\/\//i.test(o.presentationLink) ? o.presentationLink : null;

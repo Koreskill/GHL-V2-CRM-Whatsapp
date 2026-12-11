@@ -22,8 +22,8 @@ import {
   detectAdjustments,
   hasRelativeAdjustment,
   isGoBack,
-  isOnlyZoneChange,
   isSeeMore,
+  isZoneChange,
   isSimilarReply,
   looksLikeReference,
   planSimilar,
@@ -339,10 +339,19 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
     if (res.success) extracted = res.fields;
   }
 
+  // Último mensaje del bot: para no repetirlo textual, para saber si le ofrecimos una visita y si venía de parecidas.
+  // Llega recortado a 700 caracteres: alcanza para «NN % parecida» y los títulos, no para la pregunta del final.
+  const lastBotMessage = [...ctx.historial].reverse().find((m) => m.de === "inmobiliaria")?.texto ?? null;
+  // Búsqueda de parecidas en curso: solo si el último mensaje del bot fue de parecidas.
+  const activeSimilar = ctx.parecidas && isSimilarReply(lastBotMessage) ? ctx.parecidas : null;
+  // Última propiedad mostrada, base de un ajuste cuando no hay parecidas en curso.
+  const lastShown = (lastBotMessage ? catalog.find((p) => mentionsProperty(lastBotMessage, p)) : undefined) ?? null;
+
   // Ajustes relativos («con un dormitorio más», «más barato», «en otra zona»): el extractor los lee como datos
-  // absolutos (dormitorios: 1) y quedarían en el perfil para siempre. Esos campos se descartan en este turno.
+  // absolutos (dormitorios: 1) y quedarían en el perfil para siempre. Esos campos se descartan en este turno, solo si
+  // el ajuste se puede aplicar (hay algo mostrado de dónde partir): «algo más barato, hasta 80 mil» de entrada es un dato.
   const adjustments = routing.handoff ? [] : detectAdjustments(text, catalog);
-  if (hasRelativeAdjustment(adjustments)) {
+  if (hasRelativeAdjustment(adjustments) && (activeSimilar || lastShown || ctx.propiedadesDeInteres.length)) {
     const kinds = new Set(adjustments.map((a) => a.kind));
     extracted = {
       ...extracted,
@@ -404,8 +413,8 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
     text,
     catalog,
     criteria,
-    // La última página de parecidas va primero y en su orden: «me interesa la 2» es la ficha 2.
-    shownIds: [...new Set([...(ctx.parecidas?.ultima ?? []), ...ctx.propiedadesDeInteres.map((p) => p.id), ...shownNetwork])],
+    // Si el último mensaje fue de parecidas, esa página va primero y en su orden: «me interesa la 2» es la ficha 2.
+    shownIds: [...new Set([...(activeSimilar?.ultima ?? []), ...ctx.propiedadesDeInteres.map((p) => p.id), ...shownNetwork])],
   });
 
   // Hay rutas donde NO se muestran propiedades del catálogo:
@@ -415,8 +424,6 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
   //    una ficha de USD 185.000), y además no es su casa.
   const noListings = routing.handoff || NO_LISTING_ROUTES.includes(routing.route);
 
-  // Último mensaje del bot: para no repetirlo textual y para saber si le ofrecimos una visita.
-  const lastBotMessage = [...ctx.historial].reverse().find((m) => m.de === "inmobiliaria")?.texto ?? null;
   const derived = new Set(ctx.visitasDerivadas);
   const summaryFor = (pedido?: string) =>
     buildSummary({
@@ -498,17 +505,16 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
   // Respuesta armada por código: el porcentaje, lo que cambia y el link salen del cálculo, no del modelo. Una oferta
   // («¿me la dejan más barata?») no es un ajuste: sigue el flujo normal.
   if (!noListings && classification.makesOffer < 0.6) {
-    const state = ctx.parecidas && isSimilarReply(lastBotMessage) ? ctx.parecidas : null;
+    const state = activeSimilar;
     const relative = hasRelativeAdjustment(adjustments) || adjustments.some((a) => a.kind === "caracteristica");
+    const cardZones = (state?.ultima ?? []).map((id) => catalog.find((p) => p.id === id)?.zone ?? null);
     let trigger: SimilarTrigger | null = null;
     if (state && isGoBack(text)) trigger = { kind: "volver" };
-    else if (state && isSeeMore(text, lastBotMessage)) trigger = { kind: "ver_mas" };
-    else if (state && (relative || isOnlyZoneChange(text, adjustments))) trigger = { kind: "ajuste", adjustments, base: null };
+    else if (state && isSeeMore(text, state.hayMas)) trigger = { kind: "ver_mas" };
+    else if (state && (relative || isZoneChange(text, adjustments, cardZones))) trigger = { kind: "ajuste", adjustments, base: null };
     else if (relative) {
       // Sin búsqueda de parecidas en curso, la base es la última propiedad mostrada.
-      const base =
-        (lastBotMessage ? catalog.find((p) => mentionsProperty(lastBotMessage, p)) : undefined) ??
-        (retrieval.mode === "conversacion" ? retrieval.offered[0]?.property : undefined);
+      const base = lastShown ?? (retrieval.mode === "conversacion" ? retrieval.offered[0]?.property : undefined);
       if (base) trigger = { kind: "ajuste", adjustments, base };
     }
     if (!trigger) {
@@ -516,7 +522,8 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
       if (ref?.status === "reservada") trigger = { kind: "reservada", property: ref };
       else if (retrieval.mode !== "referencia" && looksLikeReference(text)) {
         // Solo con una señal fuerte (link, código o título): «esa ya se vendió» no puede salir de una búsqueda.
-        const gone = findReferencedProperties(text, await loadUnavailableCatalog(organizationId).catch(() => []));
+        const unavailable = await loadUnavailableCatalog(organizationId, { network: config.tools.includes("buscar_en_red") }).catch(() => []);
+        const gone = findReferencedProperties(text, unavailable);
         if (gone.length === 1 && (gone[0].score >= 100 || gone[0].signals.includes("titulo"))) trigger = { kind: "no_disponible", property: gone[0].property };
       }
       if (

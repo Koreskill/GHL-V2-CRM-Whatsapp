@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, notInArray, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb } from "@/db";
 import { networkMembers, networkPropertyListings, networks, organizations, properties } from "@/db/schema";
@@ -174,7 +174,9 @@ export type NetworkOffer = NetworkListing & {
  * pestaña Red de Propiedades y el bot (herramienta `buscar_en_red`). Lleva el nombre de la dueña: sin
  * eso el asesor no sabe con quién coordinar (auditoría H-03).
  */
-export async function listNetworkOffers(orgId: string, limit = 300): Promise<NetworkOffer[]> {
+export async function listNetworkOffers(orgId: string, limit = 300, opts: { unavailable?: boolean } = {}): Promise<NetworkOffer[]> {
+  // `unavailable`: lo contrario (retiradas, pausadas, vendidas o alquiladas). Solo sirve de punto de partida para
+  // buscar parecidas cuando alguien pregunta por una de ellas; nunca se ofrece.
   const me = alias(networkMembers, "me");
   const owner = alias(networkMembers, "owner");
   const offerable = ["disponible", "reservada"];
@@ -190,12 +192,21 @@ export async function listNetworkOffers(orgId: string, limit = 300): Promise<Net
     .innerJoin(organizations, and(eq(organizations.id, networkPropertyListings.ownerOrganizationId), eq(organizations.status, "activa")))
     .innerJoin(properties, and(eq(properties.id, networkPropertyListings.propertyId), eq(properties.organizationId, networkPropertyListings.ownerOrganizationId)))
     .where(
-      and(
-        eq(networkPropertyListings.status, "publicada"),
-        inArray(networkPropertyListings.availability, offerable),
-        inArray(properties.status, offerable as Property["status"][]),
-        ne(networkPropertyListings.ownerOrganizationId, orgId),
-      ),
+      opts.unavailable
+        ? and(
+            ne(networkPropertyListings.ownerOrganizationId, orgId),
+            or(
+              ne(networkPropertyListings.status, "publicada"),
+              notInArray(networkPropertyListings.availability, offerable),
+              notInArray(properties.status, offerable as Property["status"][]),
+            ),
+          )
+        : and(
+            eq(networkPropertyListings.status, "publicada"),
+            inArray(networkPropertyListings.availability, offerable),
+            inArray(properties.status, offerable as Property["status"][]),
+            ne(networkPropertyListings.ownerOrganizationId, orgId),
+          ),
     )
     .orderBy(desc(networkPropertyListings.publishedAt))
     .limit(limit);

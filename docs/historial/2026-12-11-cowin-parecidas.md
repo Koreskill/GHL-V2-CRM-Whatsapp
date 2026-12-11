@@ -7,7 +7,7 @@ Pedido del CEO (11/12/2026): si lo que piden no está, el bot no dice «no tengo
 | La persona | El bot |
 |---|---|
 | Pregunta por una propiedad **reservada** | «“X” ya está reservada 😕 Te paso las más parecidas…» + 3 fichas |
-| Pregunta por una propiedad que **ya no está** (vendida, alquilada, pausada) con link, código o título | «“X” ya no está disponible 😕…» + 3 fichas |
+| Pregunta por una propiedad que **ya no está** (propia vendida, alquilada o pausada, o publicación de la red retirada o no disponible) con link, código o título | «“X” ya no está disponible 😕…» + 3 fichas |
 | Busca algo y **nada coincide** tal cual | «No tengo exactamente lo que buscás. Te paso las más parecidas…» |
 | «¿Tenés con un dormitorio más / menos?» | Dormitorios = los del punto de partida ± 1, **exacto** |
 | «Algo más barato» | Precio ≤ 90 % del punto de partida, **tope estricto** (sin el 15 % de tolerancia) |
@@ -19,7 +19,7 @@ Pedido del CEO (11/12/2026): si lo que piden no está, el bot no dice «no tengo
 | «Volvé a la primera» | Vuelve al punto de partida original y a su primera página |
 | Nada llega al 60 % | «No tengo algo parecido ahora. ¿Probamos con otra zona o presupuesto?» |
 
-Cada ficha: `N) *Título* · NN % parecida`, una línea con qué cambia en palabras (zona misma / vecina / otra, precio con su diferencia, dormitorios «(1 más)», baños de menos, m², características que tiene, ⚠️ reservada) y «La tiene <inmobiliaria> → link». Cierre: «¿Alguna te interesa? ¿Querés ver más? También te busco con un dormitorio más, más barata o en otra zona.» («¿Querés ver más?» solo si hay más sobre el umbral).
+Cada ficha: `N) *Título* · NN % parecida`, una línea con qué cambia en palabras (zona misma / vecina / otra, precio con su diferencia, dormitorios «(1 más)», baños de menos, m², características que tiene, ⚠️ reservada) y «La tiene <inmobiliaria> → link». Cierre: «¿Alguna te interesa? También te busco con un dormitorio más, más barata o en otra zona. ¿Querés ver más?» («¿Querés ver más?» va al final, y solo si hay más sobre el umbral: un «sí» suelto pide las siguientes).
 
 **El texto entero lo arma el código** (`source: "parecidas"`): porcentajes, datos y links salen del cálculo y de la base; el modelo no escribe nada de esa respuesta. Por eso sale sin revisión en automático, igual que la derivación (sigue respetando el modo Borrador).
 
@@ -48,10 +48,11 @@ Excluyentes: otra operación · otra moneda · más de 15 % arriba del presupues
 - **Punto de partida:** la propiedad preguntada (aunque esté reservada o ya no esté, con el presupuesto del perfil si lo hay) o lo que viene pidiendo (criterios acumulados).
 - **Base de «± 1», «más barato», «más grande»:** el punto de partida ya ajustado; si no tiene ese dato, la primera ficha de la última página. Los ajustes se acumulan («con un dormitorio más» y después «más barato» = las dos cosas). Lo que no se puede aplicar (sin dato de referencia) no se aplica ni se menciona; si no se aplicó nada, sigue el flujo normal.
 - **Sin búsqueda de parecidas en curso**, un ajuste relativo toma como base la última propiedad mostrada (la nombrada en el último mensaje del bot o la de la conversación).
+- **Zona nombrada:** es ajuste solo con «en <zona>», sin otra búsqueda en el mensaje y si no es la zona de una ficha recién mostrada: «me interesa la de Kentucky» señala la ficha y sigue al flujo de interés o derivación.
 - **No es un ajuste:** «¿cuál es la más barata?», «la que tiene más dormitorios» (preguntan por lo mostrado), «¿la 2 tiene cochera?» (pregunta, no condición), una «otra» suelta, y una oferta («¿me la dejan más barata?», si Jev la marca como oferta).
-- **Estado:** `conversations.metadata.parecidas` = punto de partida original y ajustado, ids mostrados en la búsqueda y la última página. Se escribe con merge de primer nivel (no pisa `attribution` ni `derivaciones`). «Ver más» y los ajustes siguen esa búsqueda solo si el último mensaje del bot fue de parecidas. La última página va primera en «lo ya mostrado», en su orden: «me interesa la 2» es la ficha 2.
-- **El extractor** lee «un dormitorio más» como `dormitorios: 1`; en un turno con ajuste relativo se descartan dormitorios, presupuesto, superficie o zonas de la extracción, para que no queden en el perfil.
-- **Ya no está:** se buscan las propias vendidas, alquiladas o pausadas solo si el mensaje parece una referencia y la coincidencia es fuerte (link, código o título). Una búsqueda por criterios nunca contesta «esa ya se vendió».
+- **Estado:** `conversations.metadata.parecidas` = punto de partida original y ajustado, ids mostrados en la búsqueda y la última página. Se escribe con merge de primer nivel (no pisa `attribution` ni `derivaciones`). «Ver más» y los ajustes siguen esa búsqueda solo si el último mensaje del bot fue de parecidas; solo entonces la última página va primera en «lo ya mostrado», en su orden («me interesa la 2» es la ficha 2). El «sí» a «¿Querés ver más?» se reconoce por el estado (`hayMas`), no por el texto: el historial llega recortado a 700 caracteres y la pregunta del final se pierde.
+- **El extractor** lee «un dormitorio más» como `dormitorios: 1`; en un turno con ajuste relativo que se puede aplicar (parecidas en curso o algo ya mostrado) se descartan dormitorios, presupuesto, superficie o zonas de la extracción, para que no queden en el perfil. «Algo más barato, hasta 80 mil» como primer mensaje se guarda normal.
+- **Ya no está:** se buscan las propias vendidas, alquiladas o pausadas y las publicaciones de la red retiradas o no disponibles (si el canal busca en la red; en Cowin casi toda la cartera es de la red) solo si el mensaje parece una referencia y la coincidencia es fuerte (link, código o título). Una búsqueda por criterios nunca contesta «esa ya se vendió».
 
 ## Configuración (Configuración → Agente general → «Propiedades parecidas»)
 
@@ -114,7 +115,7 @@ Salidas de las funciones del repo sobre un catálogo inventado de 12 casas (simu
    Zona vecina (San Marino, Funes Hills) · USD 385.000 (4 % menos) · 4 dorm. (1 más) · 780 m² · cochera · pileta
    La tiene Inmobiliaria Norte [EJEMPLO] → https://ejemplo.invalid/p/EJ-002
 
-¿Alguna te interesa? ¿Querés ver más? También te busco con un dormitorio más, más barata o en otra zona.
+¿Alguna te interesa? También te busco con un dormitorio más, más barata o en otra zona. ¿Querés ver más?
 ```
 
 **2 · «¿Tenés con un dormitorio más?»** (sobre la anterior)
@@ -160,7 +161,6 @@ Busqué hasta USD 360.000. Te paso las más parecidas que hay en la red:
 - **Fichas incompletas:** sin dormitorios o m² cargados, una propiedad compite con menos datos (y puede sacar un porcentaje alto con pocos datos) y queda afuera de los ajustes exactos.
 - **Borrador = mostrada:** en modo Borrador, el estado se guarda aunque nadie mande el mensaje; el «ver más» siguiente lo da por visto.
 - **Oferta vs. ajuste:** «¿me la dejan más barata?» depende de que Jev la marque como oferta (≥ 0,6); si no, se toma como «más barato».
-- **Red sin «ya no está»:** las publicaciones de la red retiradas no se buscan como punto de partida (solo las propias).
 - **Mensaje largo:** 3 fichas con link; no conviene más.
 
 ## Pasos del CEO

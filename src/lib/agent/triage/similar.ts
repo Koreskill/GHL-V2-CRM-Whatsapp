@@ -149,9 +149,17 @@ export const looksLikeReference = (text: string) => /https?:\/\//i.test(text) ||
 export const hasRelativeAdjustment = (adjustments: Adjustment[]) =>
   adjustments.some((a) => a.kind === "dormitorios" || a.kind === "mas_barato" || a.kind === "mas_grande" || a.kind === "otra_zona");
 
-/** Un ajuste de zona sola es un ajuste solo si el mensaje no trae una búsqueda nueva (otra operación, tipo o monto). */
-export function isOnlyZoneChange(text: string, adjustments: Adjustment[]): boolean {
-  return adjustments.length === 1 && adjustments[0].kind === "zona" && !detectOperation(text) && !detectTypes(text).length && !extractAmounts(text).length;
+/**
+ * Un ajuste de zona sola: «¿y en Fisherton?». No lo es si el mensaje trae una búsqueda nueva (otra operación, tipo o
+ * monto), si no dice «en <zona>», o si la zona es la de una ficha que se acaba de mostrar: «me interesa la de
+ * Kentucky» señala una ficha, no pide otra lista.
+ */
+export function isZoneChange(text: string, adjustments: Adjustment[], cardZones: (string | null)[]): boolean {
+  const only = adjustments.length === 1 ? adjustments[0] : null;
+  if (only?.kind !== "zona" || detectOperation(text) || detectTypes(text).length || extractAmounts(text).length) return false;
+  const n = ` ${normalize(text)} `;
+  const shown = new Set(cardZones.filter((z): z is string => Boolean(z)).map(normalize));
+  return only.zones.every((z) => n.includes(` en ${normalize(z)} `) && !shown.has(normalize(z)));
 }
 
 // «Ver más» solo con un mensaje corto y explícito: «otra» suelta puede ser «otra zona» o «me interesa la otra».
@@ -160,12 +168,15 @@ const VER_MAS =
 const YES = /^(?:si|dale|ok|okey|bueno|obvio|claro|de\s+una|si\s+dale|si\s+porfa|si\s+por\s+favor|porfa|mostrame|pasame)$/;
 export const SEE_MORE_QUESTION = "¿Querés ver más?";
 
-/** «Ver más», «¿hay otras?», o un «sí» justo después de «¿Querés ver más?». */
-export function isSeeMore(text: string, lastBotMessage: string | null): boolean {
+/**
+ * «Ver más», «¿hay otras?», o un «sí» justo después de «¿Querés ver más?». Se mira el estado (`hayMas`) y no el texto
+ * del bot: el historial llega recortado y con 3 fichas la pregunta del final se pierde.
+ */
+export function isSeeMore(text: string, askedSeeMore: boolean): boolean {
   const n = normalize(text);
   if (!n || n.length > 60) return false;
   if (VER_MAS.test(n)) return true;
-  return Boolean(lastBotMessage?.includes(SEE_MORE_QUESTION)) && YES.test(n);
+  return askedSeeMore && YES.test(n);
 }
 
 /** «Volvé a la primera», «lo del principio». */
@@ -186,13 +197,15 @@ export type SimilarState = {
   mostradas: string[];
   /** La última página, en el orden de las fichas (1, 2, 3). */
   ultima: string[];
+  /** La última respuesta preguntó «¿Querés ver más?»: un «sí» pide las siguientes. */
+  hayMas: boolean;
   at: string;
 };
 
 export function readSimilarState(metadata: unknown): SimilarState | null {
   const s = ((metadata ?? {}) as Record<string, unknown>).parecidas as Partial<SimilarState> | undefined;
   if (!s || s.v !== 1 || !s.origen || !s.seed || !Array.isArray(s.mostradas) || !Array.isArray(s.ultima)) return null;
-  return s as SimilarState;
+  return { ...(s as SimilarState), hayMas: s.hayMas === true };
 }
 
 export const NO_SIMILAR = "No tengo algo parecido ahora. ¿Probamos con otra zona o presupuesto?";
@@ -327,7 +340,7 @@ export function planSimilar(input: {
   const page = hits.slice(0, SIMILAR_PAGE);
   const hasMore = hits.length > page.length;
   const mostradas = [...new Set([...(trigger.kind === "volver" ? [] : previous), ...page.map((h) => h.property.id)])];
-  const nextState: SimilarState = { v: 1, origen, seed, mostradas, ultima: page.map((h) => h.property.id), at: new Date().toISOString() };
+  const nextState: SimilarState = { v: 1, origen, seed, mostradas, ultima: page.map((h) => h.property.id), hayMas: hasMore, at: new Date().toISOString() };
 
   if (!page.length) {
     const none = trigger.kind === "ver_mas" ? NO_MORE_SIMILAR : NO_SIMILAR;
@@ -339,8 +352,7 @@ export function planSimilar(input: {
   const where = page.some((h) => h.property.network) ? " que hay en la red" : "";
   const head = trigger.kind === "ver_mas" || trigger.kind === "volver" ? intro : `${intro} Te paso las más parecidas${where}:`;
   const cards = page.map((h, i) => renderSimilarCard(i + 1, h, seed, input.channel, input.ownName)).join("\n\n");
-  const close = hasMore
-    ? `¿Alguna te interesa? ${SEE_MORE_QUESTION} También te busco con un dormitorio más, más barata o en otra zona.`
-    : "¿Alguna te interesa? También te busco con un dormitorio más, más barata o en otra zona.";
+  // «¿Querés ver más?» va al final: un «sí» suelto responde a esa pregunta.
+  const close = `¿Alguna te interesa? También te busco con un dormitorio más, más barata o en otra zona.${hasMore ? ` ${SEE_MORE_QUESTION}` : ""}`;
   return { text: `${head}\n\n${cards}\n\n${close}`, page, state: nextState, applied };
 }
