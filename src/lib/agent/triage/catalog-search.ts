@@ -200,7 +200,10 @@ export function scoreReference(text: string, p: CatalogProperty): ReferenceMatch
   if (p.sourceUrl && text.includes(p.sourceUrl)) {
     return { property: p, score: 100, signals: ["enlace"] };
   }
-  if (p.externalId && new RegExp(`\\b(?:id|codigo|ref|referencia|propiedad)\\s*#?\\s*${p.externalId}\\b`).test(norm)) {
+  // El código se normaliza igual que el mensaje: «RAP-123» se busca como «rap 123». Así además no lleva caracteres
+  // especiales de regex (un código de otra inmobiliaria con «(» o «+» rompía la búsqueda entera).
+  const code = p.externalId ? normalize(p.externalId) : "";
+  if (code && new RegExp(`\\b(?:id|cod|codigo|ref|referencia|propiedad)\\s*${code.replace(/ /g, "\\s*")}\\b`).test(norm)) {
     return { property: p, score: 100, signals: ["property_id"] };
   }
 
@@ -889,7 +892,8 @@ async function loadNetworkCatalog(orgId: string, unavailable = false): Promise<C
     const link = o.presentationLink && /^https:\/\//i.test(o.presentationLink) ? o.presentationLink : null;
     return {
       id: o.id,
-      externalId: null,
+      // El código de la dueña (Ramirez Loy, por ejemplo): «código 1234» o el texto del anuncio que lo trae la reconocen.
+      externalId: o.ownerCode,
       title: o.title,
       operation: o.operation,
       propertyType: o.propertyType,

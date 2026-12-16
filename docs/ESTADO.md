@@ -7,6 +7,7 @@ Estado vivo del proyecto: un solo documento, se actualiza al cerrar cada tarea. 
 ## Cambios del 16/12 (T-20261216-1527: interesados de anuncios sin respuesta)
 Origen: diagnóstico T-20261216-1453 (el «Hola, quiero más info» de un anuncio de Ramirez Loy al WhatsApp de Cowin quedaba de borrador y nadie se enteraba). Arreglos aprobados por el CEO el 16/12.
 - **Borrador solo si es dudoso** (`run.ts`, `needsReview`): una aclaración («otra cosa») con confianza igual o mayor al umbral de la inmobiliaria sale sola. Queda de borrador solo la intención por debajo del umbral (sin guion) o el texto armado por código (falló el modelo o la validación). Política OPE-005 §7 actualizada en el repo del sistema (rama `oficina/cowin-lead-anuncio`).
+- **Propiedad del anuncio** (`retrieval.ts`, paso 3 de `retrieve`): si el texto no nombra una propiedad ni sigue una charla, se busca con el título y el texto del anuncio (`conversations.metadata.attribution`). Solo si lo que escribió no lo contradice (otra operación, tipo o zona); con algo ya mostrado en el chat, solo si el mensaje no trae nada nuevo. Las fichas de la red llevan el código de la dueña (`listNetworkOffers.ownerCode` → `externalId`), y el código se compara normalizado («RAP-123» = «rap 123», también «cod»).
 
 ## Cambios del 11/12 (T-20261211-1831: otros tipos de la misma operación)
 Origen: «Que casas en alquiler tenes disponibles?» en Cowin recibió el fijo «No tengo algo parecido ahora. ¿Probamos con otra zona o presupuesto?» (diagnóstico T-20261211-1835: ninguna casa en alquiler y todo a 0 % con un solo dato).

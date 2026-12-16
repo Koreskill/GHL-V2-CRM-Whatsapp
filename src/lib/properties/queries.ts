@@ -164,6 +164,8 @@ export async function unpublishFromNetwork(orgId: string, propertyId: string, ne
 export type NetworkOffer = NetworkListing & {
   /** Título comercial de la propiedad de origen (la proyección no lo copia). */
   title: string | null;
+  /** Código de la propiedad en la dueña (el de su web o su hoja): el bot lo reconoce si el interesado lo nombra. */
+  ownerCode: string | null;
   ownerName: string;
   networkName: string;
 };
@@ -181,7 +183,7 @@ export async function listNetworkOffers(orgId: string, limit = 300, opts: { unav
   const owner = alias(networkMembers, "owner");
   const offerable = ["disponible", "reservada"];
   const rows = await getDb()
-    .select({ listing: networkPropertyListings, title: properties.title, ownerName: organizations.name, networkName: networks.name })
+    .select({ listing: networkPropertyListings, title: properties.title, ownerCode: properties.externalId, ownerName: organizations.name, networkName: networks.name })
     .from(networkPropertyListings)
     .innerJoin(networks, and(eq(networks.id, networkPropertyListings.networkId), eq(networks.status, "activa")))
     .innerJoin(me, and(eq(me.networkId, networkPropertyListings.networkId), eq(me.organizationId, orgId), eq(me.status, "activa")))
@@ -210,7 +212,7 @@ export async function listNetworkOffers(orgId: string, limit = 300, opts: { unav
     )
     .orderBy(desc(networkPropertyListings.publishedAt))
     .limit(limit);
-  return rows.map((r) => ({ ...r.listing, title: r.title, ownerName: r.ownerName, networkName: r.networkName }));
+  return rows.map((r) => ({ ...r.listing, title: r.title, ownerCode: r.ownerCode, ownerName: r.ownerName, networkName: r.networkName }));
 }
 
 // Catálogo de red visible para una inmobiliaria: las publicaciones activas de las redes donde

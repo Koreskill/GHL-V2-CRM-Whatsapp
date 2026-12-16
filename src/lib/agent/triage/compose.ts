@@ -415,6 +415,8 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
     criteria,
     // Si el último mensaje fue de parecidas, esa página va primero y en su orden: «me interesa la 2» es la ficha 2.
     shownIds: [...new Set([...(activeSimilar?.ultima ?? []), ...ctx.propiedadesDeInteres.map((p) => p.id), ...shownNetwork])],
+    // Si el texto no alcanza («Hola, quiero más info»), la propiedad se busca con el título y el texto del anuncio.
+    adText: [ctx.origen?.title, ctx.origen?.body].filter(Boolean).join("\n") || null,
   });
 
   // Hay rutas donde NO se muestran propiedades del catálogo:
