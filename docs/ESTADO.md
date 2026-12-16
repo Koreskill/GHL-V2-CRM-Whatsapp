@@ -2,7 +2,11 @@
 
 Estado vivo del proyecto: un solo documento, se actualiza al cerrar cada tarea. Las reglas técnicas viven en [CLAUDE.md](../CLAUDE.md); los análisis largos, en [historial/](historial/).
 
-Última actualización: 2026-12-11 · Rama `oficina/cowin-otros-tipos` (sale de `main` `2f44133`, con el PR #8 de parecidas): sin coincidencia ni parecidas, el bot dice lo que buscó y ofrece otros tipos de la misma operación. Sin migración. El merge a `main` despliega (Dokploy).
+Última actualización: 2026-12-16 · Rama `oficina/cowin-lead-anuncio` (sale de `main` `860d955`): que nadie que llega de un anuncio quede sin respuesta. Sin migración. El merge a `main` despliega (Dokploy).
+
+## Cambios del 16/12 (T-20261216-1527: interesados de anuncios sin respuesta)
+Origen: diagnóstico T-20261216-1453 (el «Hola, quiero más info» de un anuncio de Ramirez Loy al WhatsApp de Cowin quedaba de borrador y nadie se enteraba). Arreglos aprobados por el CEO el 16/12.
+- **Borrador solo si es dudoso** (`run.ts`, `needsReview`): una aclaración («otra cosa») con confianza igual o mayor al umbral de la inmobiliaria sale sola. Queda de borrador solo la intención por debajo del umbral (sin guion) o el texto armado por código (falló el modelo o la validación). Política OPE-005 §7 actualizada en el repo del sistema (rama `oficina/cowin-lead-anuncio`).
 
 ## Cambios del 11/12 (T-20261211-1831: otros tipos de la misma operación)
 Origen: «Que casas en alquiler tenes disponibles?» en Cowin recibió el fijo «No tengo algo parecido ahora. ¿Probamos con otra zona o presupuesto?» (diagnóstico T-20261211-1835: ninguna casa en alquiler y todo a 0 % con un solo dato).

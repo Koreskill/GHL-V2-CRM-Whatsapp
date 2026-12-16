@@ -542,19 +542,23 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
       return { status: "derivado", triageId, route, intent };
     }
 
-    // ── Política de baja confianza (OPE-005 §7) ──
-    // Una pregunta de aclaración nacida de la duda del clasificador, o un texto armado por código
-    // porque el modelo falló o inventó datos, NUNCA salen solos: quedan de borrador para una persona.
-    // Excepción: un paso del guion de primeras respuestas. Lo escribió un administrador y el mensaje típico
-    // de un anuncio ("hola, quiero más información") sale con confianza baja; sin esto, el guion nunca
-    // contestaría justo ahí. Un texto armado por código sigue siendo borrador.
+    // ── Política de baja confianza (OPE-005 §7, cambio del 16/12/2026 con OK del CEO) ──
+    // Queda de borrador solo lo dudoso: una aclaración con la intención por DEBAJO del umbral de la inmobiliaria, o
+    // un texto armado por código porque el modelo falló o inventó datos. Una «otra cosa» segura (≥ umbral) sale sola
+    // como pregunta de aclaración: el «Hola, quiero más info» de un anuncio cae ahí, y antes quedaba de borrador sin
+    // aviso y el interesado sin respuesta.
+    // Excepción: un paso del guion de primeras respuestas. Lo escribió un administrador: sale aunque la confianza
+    // sea baja. Un texto armado por código sigue siendo borrador.
     // El «sí» a la oferta de visita (source «derivacion») es un texto fijo y verdadero: sale sin revisión, o el corredor
     // nunca se entera.
     // Las parecidas también: fichas, porcentajes y links los arma el código con datos de la base.
+    // `aclaracion` sale de «otra cosa» con cualquier confianza o de la confianza baja (routes.ts): en los dos casos,
+    // «dudoso» es exactamente la confianza de la intención por debajo del umbral.
+    const doubtful = (composed.classification?.intentConfidence ?? 0) < policy.minConfidence;
     const needsReview =
       composed.source !== "derivacion" &&
       composed.source !== "parecidas" &&
-      ((route === "aclaracion" && !composed.firstReply) || (composed.source === "determinista" && composed.disposition === "responder"));
+      ((route === "aclaracion" && doubtful && !composed.firstReply) || (composed.source === "determinista" && composed.disposition === "responder"));
     if (needsReview && policy.autoReply === "auto" && composed.text) {
       await finish(triageId, {
         ...record,
