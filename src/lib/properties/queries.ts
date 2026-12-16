@@ -214,7 +214,8 @@ export async function listNetworkOffers(orgId: string, limit = 300, opts: { unav
 }
 
 // Catálogo de red visible para una inmobiliaria: las publicaciones activas de las redes donde
-// es miembro activo. Es la fuente del motor de matching (Fase 5). No expone datos privados.
+// es miembro activo, con la dueña activa en esa red y su organización activa (como `listNetworkOffers`).
+// Es la fuente del motor de matching (Fase 5). No expone datos privados.
 export async function listNetworkCatalog(
   orgId: string,
   filters: { operation?: Property["operation"]; propertyType?: Property["propertyType"]; limit?: number } = {},
@@ -234,10 +235,17 @@ export async function listNetworkCatalog(
   if (filters.operation) where.push(eq(networkPropertyListings.operation, filters.operation));
   if (filters.propertyType) where.push(eq(networkPropertyListings.propertyType, filters.propertyType));
 
-  return db
-    .select()
+  const owner = alias(networkMembers, "owner");
+  const rows = await db
+    .select({ listing: networkPropertyListings })
     .from(networkPropertyListings)
+    .innerJoin(
+      owner,
+      and(eq(owner.networkId, networkPropertyListings.networkId), eq(owner.organizationId, networkPropertyListings.ownerOrganizationId), eq(owner.status, "activa")),
+    )
+    .innerJoin(organizations, and(eq(organizations.id, networkPropertyListings.ownerOrganizationId), eq(organizations.status, "activa")))
     .where(and(...where))
     .orderBy(desc(networkPropertyListings.publishedAt))
     .limit(filters.limit ?? 200);
+  return rows.map((r) => r.listing);
 }
