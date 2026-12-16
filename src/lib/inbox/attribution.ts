@@ -94,6 +94,25 @@ export function readAttribution(metadata: unknown): AdOrigin | null {
   };
 }
 
+/**
+ * Qué anuncio (o enlace) es un `referral` crudo, para saber si un click es de OTRO: el id del anuncio o, si falta, el
+ * titular, el enlace de origen o el `ref`. No usa `ctwa_clid`, que cambia en cada click del mismo anuncio. Lee el
+ * referral crudo y no `readAttribution`: un anuncio sin `ctwa_clid` también cuenta acá.
+ */
+export function adIdentity(raw: unknown): string | null {
+  if (!raw || typeof raw !== "object") return null;
+  const a = raw as Record<string, unknown>;
+  const ctx = a.ads_context_data && typeof a.ads_context_data === "object" ? (a.ads_context_data as Record<string, unknown>) : {};
+  return (
+    str(a.source_id, ID_MAX) ??
+    str(a.ad_id, ID_MAX) ??
+    str(a.headline, TITLE_MAX) ??
+    str(ctx.ad_title, TITLE_MAX) ??
+    str(a.source_url, 500) ??
+    str(a.ref, REF_MAX)
+  );
+}
+
 /** Texto corto para la lista de conversaciones. */
 export function originLabel(origin: AdOrigin): string {
   if (origin.kind === "enlace") return origin.ref ? `Enlace: ${origin.ref}` : "Enlace";

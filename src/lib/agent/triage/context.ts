@@ -80,6 +80,8 @@ export type TriageContext = {
   visitas: { propiedad: string; estado: string; fecha: string | null }[];
   /** Anuncio o enlace por el que llegó la conversación (conversations.metadata.attribution). */
   origen: AdOrigin | null;
+  /** Otro anuncio por el que volvió después (conversations.metadata.ultimoAnuncio, lo guarda ingest.ts), o null. */
+  ultimoAnuncio: AdOrigin | null;
   /** Para saber en qué paso del guion de primeras respuestas está el bot. */
   salientes: { delBot: number; deOtros: number };
   /** Propiedades cuya visita ya se derivó al corredor (conversations.metadata.derivaciones): no se vuelve a ofrecer. */
@@ -327,6 +329,7 @@ export async function buildTriageContext(input: {
       fecha: v.scheduledAt?.toISOString() ?? null,
     })),
     origen: readAttribution(convRow?.metadata),
+    ultimoAnuncio: readAttribution({ attribution: convRow?.metadata?.ultimoAnuncio }),
     salientes: { delBot: Number(outbound?.bot ?? 0), deOtros: Number(outbound?.otros ?? 0) },
     visitasDerivadas: derivedPropertyIds(convRow?.metadata),
     parecidas: readSimilarState(convRow?.metadata),

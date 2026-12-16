@@ -6,6 +6,7 @@ import {
   normalize,
   searchCatalog,
   type CatalogProperty,
+  type ReferenceMatch,
   type SearchCriteria,
 } from "./catalog-search";
 
@@ -148,6 +149,8 @@ export function retrieve(input: {
   shownIds: string[];
   /** Título y texto del anuncio por el que llegó la conversación, si vino de uno. */
   adText?: string | null;
+  /** Volvió por OTRO anuncio: su propiedad va antes que lo ya mostrado, mientras no se le haya mostrado. */
+  adFirst?: boolean;
   limit?: number;
 }): Retrieval {
   const { text, catalog, criteria, shownIds } = input;
@@ -155,6 +158,14 @@ export function retrieve(input: {
 
   const withRefs = (items: Omit<Offered, "ref">[]): Offered[] =>
     items.slice(0, limit).map((o, i) => ({ ...o, ref: `P${i + 1}` }));
+  const fromAdResult = (found: ReferenceMatch[]): Retrieval => ({
+    mode: "referencia",
+    offered: withRefs(found.map((r) => ({ property: r.property, alternativa: false, motivo: ["anuncio", ...r.signals] }))),
+    totalExact: found.length,
+    totalAlternatives: 0,
+    criteria,
+    currencyUsed: null,
+  });
 
   // 1. Nombró una propiedad puntual: esa, sin vueltas.
   const referenced = findReferencedProperties(text, catalog);
@@ -167,6 +178,13 @@ export function retrieve(input: {
       criteria,
       currencyUsed: null,
     };
+  }
+
+  // 1b. Volvió por OTRO anuncio («Hola, quiero más info» en un chat donde ya se habló de otras): la del anuncio nuevo
+  //     va primero, mientras no se le haya mostrado. Después sigue la charla normal.
+  if (input.adText && input.adFirst && !mentionsSomethingNew(text, catalog)) {
+    const fresh = adReferences(text, input.adText, catalog).filter((r) => !shownIds.includes(r.property.id));
+    if (fresh.length) return fromAdResult(fresh);
   }
 
   // 2. Pregunta sobre lo que ya se venía hablando ("¿tenés fotos?", "¿cuántos baños tiene?").
@@ -194,16 +212,7 @@ export function retrieve(input: {
   //    nuevo: «¿y en Funes?» es una búsqueda, no el anuncio.
   if (input.adText && (!shownIds.length || !mentionsSomethingNew(text, catalog))) {
     const fromAd = adReferences(text, input.adText, catalog);
-    if (fromAd.length) {
-      return {
-        mode: "referencia",
-        offered: withRefs(fromAd.map((r) => ({ property: r.property, alternativa: false, motivo: ["anuncio", ...r.signals] }))),
-        totalExact: fromAd.length,
-        totalAlternatives: 0,
-        criteria,
-        currencyUsed: null,
-      };
-    }
+    if (fromAd.length) return fromAdResult(fromAd);
   }
 
   // 4. Búsqueda por criterios.
