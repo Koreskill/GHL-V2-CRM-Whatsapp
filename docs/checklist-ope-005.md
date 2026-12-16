@@ -59,7 +59,7 @@ Todo el código de las fases 0 a 7 está en la rama `feat/ope-005-identidad` (ch
 - [ ] Recuperación: correo real, enlace vencido, reutilizado y abierto en otro navegador.
 - [ ] Suspender y reactivar un agente; intentar suspender al único administrador (debe negarse).
 - [ ] Cuenta de Zernio nueva: aparece en Accesos como "sin asignar" y no entra a ninguna inmobiliaria hasta asignarla.
-- [ ] Baja confianza: un "hola, info" deja un borrador, no sale solo. Mandarlo editado y comprobar `review_action = editado`.
+- [ ] Baja confianza (cambio del 16/12/2026): un mensaje con la intención por debajo del umbral deja un borrador, no sale solo; mandarlo editado y comprobar `review_action = editado`. Un "hola, info" clasificado como «otra cosa» con confianza ≥ umbral sale solo como pregunta de aclaración.
 - [ ] Laboratorio: una corrida completa; verificar que no llegó ningún WhatsApp, que no quedaron contactos `Laboratorio ...` y mirar los hallazgos. Repetir un caso dudoso (los modelos no son deterministas).
 - [ ] Calendario interno: dos visitas del mismo asesor que se pisan parcialmente (la segunda debe rechazarse); reprogramar y cancelar (el evento de Google se mueve/borra); conexión de Google revocada desde la cuenta de Google (debe quedar "reconexión requerida" y dejar de ofrecer sus horarios); cambio de zona horaria.
 - [ ] Editar o borrar en Google un evento publicado por GHL: debe quedar "divergente" y mostrarse, sin cambiar la visita.

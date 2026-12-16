@@ -16,6 +16,7 @@ import { isOptOutRequest } from "@/lib/crm/opt-out";
 import { resolveReplyDelayMs } from "@/lib/agent/config";
 import { enqueue } from "@/lib/jobs/queue";
 import { resolveContact } from "./contacts";
+import { adIdentity } from "./attribution";
 import { attachmentsFromPayload, isStorable } from "./media";
 
 export type IngestResult =
@@ -43,6 +44,19 @@ function attributionFrom(payload: WebhookMessageReceived | WebhookMessageSent) {
   if (payload.event !== "message.received") return undefined;
   const referral = payload.metadata?.referral;
   return referral ? { ...referral, capturedAt: payload.timestamp } : undefined;
+}
+
+/**
+ * El último anuncio guardado de una conversación que ya existe (`ultimoAnuncio`, si no el del primer click), o null si la
+ * conversación es nueva. `key: null` = existía sin anuncio.
+ */
+async function storedAd(db: Db, organizationId: string, externalId: string): Promise<{ key: string | null } | null> {
+  const [row] = await db
+    .select({ metadata: conversations.metadata })
+    .from(conversations)
+    .where(and(eq(conversations.organizationId, organizationId), eq(conversations.provider, "zernio"), eq(conversations.externalId, externalId)));
+  if (!row) return null;
+  return { key: adIdentity(row.metadata?.ultimoAnuncio) ?? adIdentity(row.metadata?.attribution) };
 }
 
 async function upsertConversation(
@@ -124,6 +138,10 @@ async function ingestMessage(db: Db, payload: WebhookMessageReceived | WebhookMe
 
   const contactId = externalIds.length ? await resolveContact(db, { organizationId, channel, ...identity, externalIds }) : null;
 
+  const attribution = attributionFrom(payload);
+  // Solo si el mensaje trae anuncio (pocos): con qué anuncio estaba la conversación ANTES de este mensaje.
+  const before = attribution ? await storedAd(db, organizationId, conv.platformConversationId) : null;
+
   const conversationId = await upsertConversation(db, {
     organizationId,
     channel,
@@ -131,7 +149,7 @@ async function ingestMessage(db: Db, payload: WebhookMessageReceived | WebhookMe
     accountId: account.externalId,
     conversation: payload.conversation,
     contactId,
-    attribution: attributionFrom(payload),
+    attribution,
   });
 
   const sentAt = new Date(msg.sentAt);
@@ -182,6 +200,24 @@ async function ingestMessage(db: Db, payload: WebhookMessageReceived | WebhookMe
         update followup_enrollments set status = 'respondio', responded_at = ${at}, next_run_at = null, lease_until = null, updated_at = now()
         where conversation_id = ${conversationId} and organization_id = ${organizationId} and status = 'activa'
       `);
+      // Volvió por OTRO anuncio (o por uno, si antes había escrito sin anuncio): se guarda aparte en `ultimoAnuncio` (la
+      // atribución del primer click no se pisa) y el bot busca esa propiedad. Si la IA estaba pausada en el hilo, se
+      // vuelve a prender para que le conteste. No se prende en un hilo desactivado (delegado o cerrado a mano) ni si
+      // hubo un reclamo en las últimas 24 h (ruta `derivar_reclamo`, que también cubre los temas delicados).
+      const adKey = adIdentity(attribution);
+      if (before && adKey && adKey !== before.key) {
+        await db.execute(sql`
+          update conversations set
+            metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('ultimoAnuncio', ${JSON.stringify(attribution)}::jsonb),
+            ai_enabled = ai_enabled or (status = 'activa' and not exists (
+              select 1 from message_triage t
+              where t.conversation_id = ${conversationId} and t.organization_id = ${organizationId}
+                and t.route = 'derivar_reclamo' and t.created_at > now() - interval '24 hours'
+            )),
+            updated_at = now()
+          where id = ${conversationId} and organization_id = ${organizationId}
+        `);
+      }
       // Pidió la baja de mensajes comerciales: queda marcado en el contacto (campañas y seguimientos lo excluyen).
       if (contactId && isOptOutRequest(msg.text)) {
         await db.execute(sql`

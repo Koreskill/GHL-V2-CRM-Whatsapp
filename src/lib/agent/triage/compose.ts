@@ -409,12 +409,18 @@ export async function composeReply(input: Input): Promise<ComposeResult> {
   // propiedad de la red no sabría de cuál habla.
   const botTexts = ctx.historial.filter((m) => m.de === "inmobiliaria").map((m) => m.texto);
   const shownNetwork = catalog.filter((p) => p.network && botTexts.some((t) => mentionsProperty(t, p))).map((p) => p.id);
+  // El anuncio por el que llegó; si después volvió por otro, ese.
+  const ad = ctx.ultimoAnuncio ?? ctx.origen;
   const retrieval = retrieve({
     text,
     catalog,
     criteria,
     // Si el último mensaje fue de parecidas, esa página va primero y en su orden: «me interesa la 2» es la ficha 2.
     shownIds: [...new Set([...(activeSimilar?.ultima ?? []), ...ctx.propiedadesDeInteres.map((p) => p.id), ...shownNetwork])],
+    // Si el texto no alcanza («Hola, quiero más info»), la propiedad se busca con el título y el texto del anuncio.
+    adText: [ad?.title, ad?.body].filter(Boolean).join("\n") || null,
+    // Volvió por otro anuncio: su propiedad va antes que lo que ya se venía hablando, hasta que se le muestre.
+    adFirst: Boolean(ctx.ultimoAnuncio),
   });
 
   // Hay rutas donde NO se muestran propiedades del catálogo:

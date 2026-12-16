@@ -6,6 +6,7 @@ import {
   normalize,
   searchCatalog,
   type CatalogProperty,
+  type ReferenceMatch,
   type SearchCriteria,
 } from "./catalog-search";
 
@@ -146,6 +147,10 @@ export function retrieve(input: {
   criteria: SearchCriteria;
   /** Propiedades ya mostradas en esta conversación (las de la oportunidad), por id. */
   shownIds: string[];
+  /** Título y texto del anuncio por el que llegó la conversación, si vino de uno. */
+  adText?: string | null;
+  /** Volvió por OTRO anuncio: su propiedad va antes que lo ya mostrado, mientras no se le haya mostrado. */
+  adFirst?: boolean;
   limit?: number;
 }): Retrieval {
   const { text, catalog, criteria, shownIds } = input;
@@ -153,6 +158,14 @@ export function retrieve(input: {
 
   const withRefs = (items: Omit<Offered, "ref">[]): Offered[] =>
     items.slice(0, limit).map((o, i) => ({ ...o, ref: `P${i + 1}` }));
+  const fromAdResult = (found: ReferenceMatch[]): Retrieval => ({
+    mode: "referencia",
+    offered: withRefs(found.map((r) => ({ property: r.property, alternativa: false, motivo: ["anuncio", ...r.signals] }))),
+    totalExact: found.length,
+    totalAlternatives: 0,
+    criteria,
+    currencyUsed: null,
+  });
 
   // 1. Nombró una propiedad puntual: esa, sin vueltas.
   const referenced = findReferencedProperties(text, catalog);
@@ -165,6 +178,13 @@ export function retrieve(input: {
       criteria,
       currencyUsed: null,
     };
+  }
+
+  // 1b. Volvió por OTRO anuncio («Hola, quiero más info» en un chat donde ya se habló de otras): la del anuncio nuevo
+  //     va primero, mientras no se le haya mostrado. Después sigue la charla normal.
+  if (input.adText && input.adFirst && !mentionsSomethingNew(text, catalog)) {
+    const fresh = adReferences(text, input.adText, catalog).filter((r) => !shownIds.includes(r.property.id));
+    if (fresh.length) return fromAdResult(fresh);
   }
 
   // 2. Pregunta sobre lo que ya se venía hablando ("¿tenés fotos?", "¿cuántos baños tiene?").
@@ -187,7 +207,15 @@ export function retrieve(input: {
     };
   }
 
-  // 3. Búsqueda por criterios.
+  // 3. Vino de un anuncio y el texto no nombra una propiedad ni sigue una charla («Hola, quiero más info»): la del
+  //    anuncio, buscada con su título y su texto. Si ya se mostró algo en el chat, solo cuando el mensaje no trae nada
+  //    nuevo: «¿y en Funes?» es una búsqueda, no el anuncio.
+  if (input.adText && (!shownIds.length || !mentionsSomethingNew(text, catalog))) {
+    const fromAd = adReferences(text, input.adText, catalog);
+    if (fromAd.length) return fromAdResult(fromAd);
+  }
+
+  // 4. Búsqueda por criterios.
   if (hasAnyCriteria(criteria)) {
     const result = searchCatalog(criteria, catalog, limit);
     return {
@@ -201,6 +229,22 @@ export function retrieve(input: {
   }
 
   return { mode: "ninguna", offered: [], totalExact: 0, totalAlternatives: 0, criteria, currencyUsed: null };
+}
+
+/**
+ * Las propiedades que nombra el anuncio, solo si lo que escribió la persona no las contradice: si pide otra operación,
+ * otro tipo u otra zona, está buscando otra cosa y no se le muestra la del anuncio.
+ */
+function adReferences(text: string, adText: string, catalog: CatalogProperty[]) {
+  const operation = detectOperation(text);
+  const types = detectTypes(text);
+  const zones = detectZones(text, catalog);
+  return findReferencedProperties(adText, catalog).filter(
+    ({ property: p }) =>
+      (!operation || operation === p.operation) &&
+      (!types.length || types.includes(p.propertyType)) &&
+      (!zones.length || (p.zone !== null && zones.includes(p.zone))),
+  );
 }
 
 /** Lo que el modelo ve de cada propiedad ofrecida: solo datos, sin ids internos. */

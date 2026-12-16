@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   agentConfigs,
@@ -153,6 +153,37 @@ async function finish(triageId: string, patch: Record<string, unknown>) {
     .where(eq(messageTriage.id, triageId))
     .catch(() => {});
 }
+
+/**
+ * El bot no va a contestar este mensaje (demora, IA pausada, topes, sin clave del modelo): queda en la campanita para
+ * una persona. Un aviso por conversación: si ya hay uno sin ver, no se suma otro por cada mensaje.
+ * Solo cuentan los avisos (`derivado`): un borrador pendiente sí se reemplaza, porque `claim` lo deja obsoleto
+ * (respondía a un mensaje anterior).
+ */
+async function notifyUnanswered(input: { organizationId: string; conversationId: string; messageId: string }, reason: string) {
+  const [open] = await getDb()
+    .select({ id: messageTriage.id })
+    .from(messageTriage)
+    .where(
+      and(
+        eq(messageTriage.conversationId, input.conversationId),
+        eq(messageTriage.organizationId, input.organizationId),
+        eq(messageTriage.status, "derivado"),
+        isNull(messageTriage.seenAt),
+      ),
+    )
+    .limit(1);
+  if (open) return;
+  const id = await claim(input);
+  if (id) await finish(id, { status: "derivado", routeReason: reason, error: null });
+}
+
+const UNANSWERED_REASON = {
+  limit_conversation: "El bot llegó al tope de respuestas por hora en esta conversación: lo tiene que contestar una persona",
+  limit_org: "El bot llegó al tope de respuestas por hora de la inmobiliaria: lo tiene que contestar una persona",
+  limit_global: "El bot llegó al tope general de respuestas por hora: lo tiene que contestar una persona",
+  openrouter_key_missing: "Falta la clave del modelo de IA y el bot no puede contestar: lo tiene que contestar una persona",
+} as const;
 
 // Otro mensaje del cliente o una respuesta ya enviada: esta corrida sobra.
 async function superseded(conversationId: string, trigger: { id: string; sentAt: Date }) {
@@ -412,20 +443,33 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
   // tenía que contestar y nadie lo hizo, queda en la campanita para una persona.
   if (Date.now() - trigger.sentAt.getTime() > MAX_DELAY_MS) {
     if (conv.aiEnabled && !(await superseded(conversationId, trigger)) && (await resolveAgentConfig(conv.organizationId, conv.channel)).enabled) {
-      const staleId = await claim({ organizationId: conv.organizationId, conversationId, messageId: trigger.id });
-      if (staleId) {
-        await finish(staleId, {
-          status: "derivado",
-          routeReason: "No se respondió a tiempo (demora o caída del sistema): lo tiene que contestar una persona",
-          error: null,
-        });
-      }
+      await notifyUnanswered(
+        { organizationId: conv.organizationId, conversationId, messageId: trigger.id },
+        "No se respondió a tiempo (demora o caída del sistema): lo tiene que contestar una persona",
+      );
     }
     return { status: "skipped", reason: "stale" };
   }
 
   // Doble interruptor: el hilo Y el canal.
-  if (!conv.aiEnabled) return { status: "skipped", reason: "conversation_ai_off" };
+  // IA pausada en el hilo: el bot no contesta, pero lo que escribe la persona no se pierde en silencio: queda en la
+  // campanita, como la demora. No en un hilo desactivado (delegado a otra inmobiliaria o cerrado a mano) ni con el
+  // agente del canal apagado: ahí ya contesta una persona.
+  if (!conv.aiEnabled) {
+    const hasContent = Boolean(trigger.body?.trim()) || attachmentsFromPayload(trigger.rawPayload).length > 0;
+    if (
+      hasContent &&
+      conv.status !== "desactiva" &&
+      !(await superseded(conversationId, trigger)) &&
+      (await resolveAgentConfig(conv.organizationId, conv.channel)).enabled
+    ) {
+      await notifyUnanswered(
+        { organizationId: conv.organizationId, conversationId, messageId: trigger.id },
+        "La IA está pausada en esta conversación y la persona escribió: lo tiene que contestar alguien del equipo",
+      );
+    }
+    return { status: "skipped", reason: "conversation_ai_off" };
+  }
   const config = await resolveAgentConfig(conv.organizationId, conv.channel);
   if (!config.enabled) return { status: "skipped", reason: "channel_off" };
   if (computeWindow(conv.channel, conv.lastInboundAt).state !== "open") return { status: "skipped", reason: "window_closed" };
@@ -449,10 +493,21 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
     where direction = 'outbound' and raw_payload->>'source' = 'agent'
       and sent_at >= now() - interval '1 hour'
   `);
-  if (usage.conv >= MAX_PER_CONVERSATION_HOUR) return { status: "skipped", reason: "limit_conversation" };
-  if (usage.org >= maxPerOrgHour()) return { status: "skipped", reason: "limit_org" };
-  if (usage.total >= maxGlobalHour()) return { status: "skipped", reason: "limit_global" };
-  if (!process.env.OPENROUTER_API_KEY) return { status: "skipped", reason: "openrouter_key_missing" };
+  // Topes o sin clave del modelo: no contesta, pero queda en la campanita (antes era silencio sin aviso).
+  const blocked: keyof typeof UNANSWERED_REASON | null =
+    usage.conv >= MAX_PER_CONVERSATION_HOUR
+      ? "limit_conversation"
+      : usage.org >= maxPerOrgHour()
+        ? "limit_org"
+        : usage.total >= maxGlobalHour()
+          ? "limit_global"
+          : !process.env.OPENROUTER_API_KEY
+            ? "openrouter_key_missing"
+            : null;
+  if (blocked) {
+    await notifyUnanswered({ organizationId: conv.organizationId, conversationId, messageId: trigger.id }, UNANSWERED_REASON[blocked]);
+    return { status: "skipped", reason: blocked };
+  }
 
   // Idempotencia: si ya lo reclamó otra corrida, se corta sin gastar nada.
   const triageId = await claim({ organizationId: conv.organizationId, conversationId, messageId: trigger.id });
@@ -542,19 +597,23 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
       return { status: "derivado", triageId, route, intent };
     }
 
-    // ── Política de baja confianza (OPE-005 §7) ──
-    // Una pregunta de aclaración nacida de la duda del clasificador, o un texto armado por código
-    // porque el modelo falló o inventó datos, NUNCA salen solos: quedan de borrador para una persona.
-    // Excepción: un paso del guion de primeras respuestas. Lo escribió un administrador y el mensaje típico
-    // de un anuncio ("hola, quiero más información") sale con confianza baja; sin esto, el guion nunca
-    // contestaría justo ahí. Un texto armado por código sigue siendo borrador.
+    // ── Política de baja confianza (OPE-005 §7, cambio del 16/12/2026 con OK del CEO) ──
+    // Queda de borrador solo lo dudoso: una aclaración con la intención por DEBAJO del umbral de la inmobiliaria, o
+    // un texto armado por código porque el modelo falló o inventó datos. Una «otra cosa» segura (≥ umbral) sale sola
+    // como pregunta de aclaración: el «Hola, quiero más info» de un anuncio cae ahí, y antes quedaba de borrador sin
+    // aviso y el interesado sin respuesta.
+    // Excepción: un paso del guion de primeras respuestas. Lo escribió un administrador: sale aunque la confianza
+    // sea baja. Un texto armado por código sigue siendo borrador.
     // El «sí» a la oferta de visita (source «derivacion») es un texto fijo y verdadero: sale sin revisión, o el corredor
     // nunca se entera.
     // Las parecidas también: fichas, porcentajes y links los arma el código con datos de la base.
+    // `aclaracion` sale de «otra cosa» con cualquier confianza o de la confianza baja (routes.ts): en los dos casos,
+    // «dudoso» es exactamente la confianza de la intención por debajo del umbral.
+    const doubtful = (composed.classification?.intentConfidence ?? 0) < policy.minConfidence;
     const needsReview =
       composed.source !== "derivacion" &&
       composed.source !== "parecidas" &&
-      ((route === "aclaracion" && !composed.firstReply) || (composed.source === "determinista" && composed.disposition === "responder"));
+      ((route === "aclaracion" && doubtful && !composed.firstReply) || (composed.source === "determinista" && composed.disposition === "responder"));
     if (needsReview && policy.autoReply === "auto" && composed.text) {
       await finish(triageId, {
         ...record,

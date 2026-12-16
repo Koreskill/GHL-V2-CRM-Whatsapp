@@ -2,7 +2,15 @@
 
 Estado vivo del proyecto: un solo documento, se actualiza al cerrar cada tarea. Las reglas técnicas viven en [CLAUDE.md](../CLAUDE.md); los análisis largos, en [historial/](historial/).
 
-Última actualización: 2026-12-11 · Rama `oficina/cowin-otros-tipos` (sale de `main` `2f44133`, con el PR #8 de parecidas): sin coincidencia ni parecidas, el bot dice lo que buscó y ofrece otros tipos de la misma operación. Sin migración. El merge a `main` despliega (Dokploy).
+Última actualización: 2026-12-16 · Rama `oficina/cowin-lead-anuncio` (sale de `main` `860d955`): que nadie que llega de un anuncio quede sin respuesta. Sin migración. El merge a `main` despliega (Dokploy).
+
+## Cambios del 16/12 (T-20261216-1527: interesados de anuncios sin respuesta)
+Origen: diagnóstico T-20261216-1453 (el «Hola, quiero más info» de un anuncio de Ramirez Loy al WhatsApp de Cowin quedaba de borrador y nadie se enteraba). Arreglos aprobados por el CEO el 16/12.
+- **Borrador solo si es dudoso** (`run.ts`, `needsReview`): una aclaración («otra cosa») con confianza igual o mayor al umbral de la inmobiliaria sale sola. Queda de borrador solo la intención por debajo del umbral (sin guion) o el texto armado por código (falló el modelo o la validación). Política OPE-005 §7 actualizada en el repo del sistema (rama `oficina/cowin-lead-anuncio`).
+- **Propiedad del anuncio** (`retrieval.ts`, paso 3 de `retrieve`): si el texto no nombra una propiedad ni sigue una charla, se busca con el título y el texto del anuncio (`conversations.metadata.attribution`). Solo si lo que escribió no lo contradice (otra operación, tipo o zona); con algo ya mostrado en el chat, solo si el mensaje no trae nada nuevo. Las fichas de la red llevan el código de la dueña (`listNetworkOffers.ownerCode` → `externalId`), y el código se compara normalizado («RAP-123» = «rap 123», también «cod»).
+- **Avisos en la campanita** (`run.ts`, `notifyUnanswered`): además de la demora de más de 10 min, deja aviso cuando escribe alguien en un chat con la IA pausada (no en hilos desactivados ni con el agente del canal apagado) y cuando el bot no contesta por los topes por hora o por falta de la clave del modelo. Uno por conversación: si ya hay un aviso sin ver, no se suma otro. La inmobiliaria suspendida sigue sin aviso: `ingest.ts` ni siquiera encola el triaje.
+- **Anuncio nuevo vuelve a prender la IA** (`ingest.ts`, `adIdentity` en `attribution.ts`): si una conversación que ya existía recibe un mensaje con un anuncio distinto del último guardado (por id del anuncio o titular; no por `ctwa_clid`, que cambia en cada click), se guarda en `conversations.metadata.ultimoAnuncio` (la atribución del primer click no se pisa) y, si la IA estaba pausada, se vuelve a prender. No se prende en hilos desactivados ni si hubo una ruta `derivar_reclamo` en las últimas 24 h. El bot busca la propiedad del anuncio nuevo antes que lo ya hablado, hasta mostrarla (`retrieve`, paso 1b).
+- **Riesgo:** una pausa puesta a mano por alguien del equipo no deja rastro, así que un anuncio nuevo también la levanta.
 
 ## Cambios del 11/12 (T-20261211-1831: otros tipos de la misma operación)
 Origen: «Que casas en alquiler tenes disponibles?» en Cowin recibió el fijo «No tengo algo parecido ahora. ¿Probamos con otra zona o presupuesto?» (diagnóstico T-20261211-1835: ninguna casa en alquiler y todo a 0 % con un solo dato).
