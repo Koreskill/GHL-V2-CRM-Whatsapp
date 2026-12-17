@@ -214,10 +214,19 @@ export async function markConversationRead(id: string, orgId: string) {
     .where(and(eq(conversations.id, id), eq(conversations.organizationId, orgId)));
 }
 
+/**
+ * Una persona prende o apaga la IA desde la bandeja. Al apagarla queda `metadata.pausaManual` (la fecha): un anuncio
+ * nuevo no la vuelve a prender (ingest.ts). Al prenderla se borra. Las pausas del bot (derivar, reclamo) no la ponen.
+ */
 export async function setConversationAi(id: string, orgId: string, enabled: boolean) {
   await getDb()
     .update(conversations)
-    .set({ aiEnabled: enabled })
+    .set({
+      aiEnabled: enabled,
+      metadata: enabled
+        ? sql`coalesce(${conversations.metadata}, '{}'::jsonb) - 'pausaManual'`
+        : sql`coalesce(${conversations.metadata}, '{}'::jsonb) || jsonb_build_object('pausaManual', now())`,
+    })
     .where(and(eq(conversations.id, id), eq(conversations.organizationId, orgId)));
 }
 
