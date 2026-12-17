@@ -178,6 +178,28 @@ async function notifyUnanswered(input: { organizationId: string; conversationId:
   if (id) await finish(id, { status: "derivado", routeReason: reason, error: null });
 }
 
+/**
+ * Alguien del equipo escribió en el hilo en las últimas 24 h: ya lo atiende una persona. Cuenta lo mandado desde la
+ * bandeja (`source: human`) o desde la bandeja de Zernio (`sentVia: human`). Lo de las apps del teléfono no cuenta
+ * (Zernio no distingue a una persona de un mensaje automático de ausencia): ahí se sigue avisando.
+ */
+async function personRepliedRecently(conversationId: string) {
+  const [row] = await getDb()
+    .select({ id: messages.id })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.conversationId, conversationId),
+        eq(messages.direction, "outbound"),
+        ne(messages.status, "failed"),
+        gt(messages.sentAt, sql`now() - interval '24 hours'`),
+        sql`(${messages.rawPayload}->>'source' = 'human' or ${messages.rawPayload} #>> '{message,sentVia}' = 'human')`,
+      ),
+    )
+    .limit(1);
+  return Boolean(row);
+}
+
 const UNANSWERED_REASON = {
   limit_conversation: "El bot llegó al tope de respuestas por hora en esta conversación: lo tiene que contestar una persona",
   limit_org: "El bot llegó al tope de respuestas por hora de la inmobiliaria: lo tiene que contestar una persona",
@@ -453,15 +475,16 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
 
   // Doble interruptor: el hilo Y el canal.
   // IA pausada en el hilo: el bot no contesta, pero lo que escribe la persona no se pierde en silencio: queda en la
-  // campanita, como la demora. No en un hilo desactivado (delegado a otra inmobiliaria o cerrado a mano) ni con el
-  // agente del canal apagado: ahí ya contesta una persona.
+  // campanita, como la demora. No en un hilo desactivado (delegado a otra inmobiliaria o cerrado a mano), con el
+  // agente del canal apagado ni si alguien del equipo escribió en el hilo en las últimas 24 h: ahí ya contesta una persona.
   if (!conv.aiEnabled) {
     const hasContent = Boolean(trigger.body?.trim()) || attachmentsFromPayload(trigger.rawPayload).length > 0;
     if (
       hasContent &&
       conv.status !== "desactiva" &&
       !(await superseded(conversationId, trigger)) &&
-      (await resolveAgentConfig(conv.organizationId, conv.channel)).enabled
+      (await resolveAgentConfig(conv.organizationId, conv.channel)).enabled &&
+      !(await personRepliedRecently(conversationId))
     ) {
       await notifyUnanswered(
         { organizationId: conv.organizationId, conversationId, messageId: trigger.id },
