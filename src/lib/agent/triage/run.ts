@@ -2,10 +2,13 @@ import { and, desc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   agentConfigs,
+  contactLabelLinks,
+  contactLabels,
   conversations,
   deals,
   messages,
   messageTriage,
+  organizations,
   visitEvents,
   visits,
   type TriageStatus,
@@ -20,6 +23,7 @@ import { computeWindow } from "@/lib/inbox/window";
 import { clearAgentTyping, setAgentTyping } from "@/lib/inbox/typing";
 import { safeError } from "@/lib/safe-error";
 import { resolveAgentConfig } from "../config";
+import { EVENT_LABEL, EVENT_MARK, matchesEventReply, readEventReply } from "../event-reply";
 import { composeReply, DEFAULT_DECISION_MODEL, type ComposeResult } from "./compose";
 import { isUnsupportedMessage, planIncoming, UNSUPPORTED_REPLY, unusableAck, unusableReason, type IncomingPlan } from "./incoming";
 import { markPropertyShown } from "./tags";
@@ -447,6 +451,51 @@ async function answerAudioOptOut(input: {
   return { status: "descartado", triageId };
 }
 
+/**
+ * Mensaje pre-escrito de la landing del evento (ver event-reply.ts): el texto fijo sale tal cual, sin modelo. En
+ * borrador queda listo para mandar. El chat queda marcado (`metadata.evento`) y el contacto con la etiqueta del evento;
+ * la marca hace que sea una sola vez por chat. Los mensajes siguientes van por el camino normal.
+ */
+async function answerEventReply(input: {
+  conv: typeof conversations.$inferSelect;
+  triageId: string;
+  triggerId: string;
+  text: string;
+  autoReply: Policy["autoReply"];
+}): Promise<TriageResult> {
+  const { conv, triageId, triggerId, text } = input;
+  const db = getDb();
+  await db
+    .update(conversations)
+    .set({ metadata: sql`coalesce(${conversations.metadata}, '{}'::jsonb) || ${JSON.stringify({ evento: EVENT_MARK })}::jsonb` })
+    .where(and(eq(conversations.id, conv.id), eq(conversations.organizationId, conv.organizationId)))
+    .catch(() => {});
+  if (conv.contactId) {
+    const contactId = conv.contactId;
+    await (async () => {
+      await db.insert(contactLabels).values({ organizationId: conv.organizationId, name: EVENT_LABEL, color: "purple" }).onConflictDoNothing();
+      const [label] = await db
+        .select({ id: contactLabels.id })
+        .from(contactLabels)
+        .where(and(eq(contactLabels.organizationId, conv.organizationId), eq(contactLabels.name, EVENT_LABEL)));
+      if (label) await db.insert(contactLabelLinks).values({ organizationId: conv.organizationId, labelId: label.id, contactId }).onConflictDoNothing();
+    })().catch(() => {});
+  }
+
+  const record = { draftText: text, routeReason: `Respuesta fija del ${EVENT_LABEL.toLowerCase()}`, suggestedCrmUpdates: { _origen: "respuesta_evento" } };
+  if (input.autoReply !== "auto") {
+    await finish(triageId, { ...record, status: "borrador", error: null });
+    return { status: "borrador", triageId };
+  }
+  const sent = await deliverMessage(conv.id, { text, source: "agent", organizationId: conv.organizationId, idempotencyKey: `evento:${triggerId}` });
+  if (!sent.ok) {
+    await finish(triageId, { ...record, status: "borrador", error: sent.error });
+    return { status: "borrador", triageId };
+  }
+  await finish(triageId, { ...record, status: "enviado", sentMessageId: sent.message.id, error: null });
+  return { status: "enviado", triageId };
+}
+
 export async function triageIncomingMessage(conversationId: string, opts: { triggerMessageId: string }): Promise<TriageResult> {
   const db = getDb();
 
@@ -548,6 +597,15 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
     // Meta no deja ver el mensaje: no va al clasificador (antes terminaba en borrador y la persona sin respuesta).
     if (unsupported) {
       return await answerUnsupported({ conv, triageId, triggerId: trigger.id, autoReply: policy.autoReply, reason: "Mandó un mensaje que WhatsApp no deja ver: se le pidió que lo escriba" });
+    }
+
+    // Mensaje pre-escrito de la landing del evento: texto fijo, sin clasificador ni redactor, una vez por chat.
+    if (conv.channel === "whatsapp" && caption && !conv.metadata?.evento) {
+      const [org] = await db.select({ metadata: organizations.metadata }).from(organizations).where(eq(organizations.id, conv.organizationId));
+      const eventReply = readEventReply(org?.metadata);
+      if (eventReply.enabled && matchesEventReply(caption, eventReply.frases)) {
+        return await answerEventReply({ conv, triageId, triggerId: trigger.id, text: eventReply.texto, autoReply: policy.autoReply });
+      }
     }
 
     // ── Medios: leer el audio o la imagen ANTES de clasificar ──

@@ -2,7 +2,14 @@
 
 Estado vivo del proyecto: un solo documento, se actualiza al cerrar cada tarea. Las reglas técnicas viven en [CLAUDE.md](../CLAUDE.md); los análisis largos, en [historial/](historial/).
 
-Última actualización: 2026-12-16 · Rama `oficina/cowin-pausa-manual` (sale de `main` `e12e65b`): una pausa a mano no la levanta un anuncio y sin avisos repetidos en chats que atiende una persona. Sin migración. El merge a `main` despliega (Dokploy).
+Última actualización: 2026-12-17 · Rama `oficina/cowin-respuesta-evento` (sale de `main` `6447856`): respuesta fija de evento por WhatsApp, apagada. Sin migración. El merge a `main` despliega (Dokploy).
+
+## Cambios del 17/12 (T-20261217-2120: respuesta fija del evento de Cowin del 18/12)
+Sin migración: la configuración va en `organizations.metadata.respuestaEvento` y la marca en `conversations.metadata.evento`.
+- **Regla** (`lib/agent/event-reply.ts`, `answerEventReply` en `run.ts`): si un mensaje de WhatsApp trae todas las frases disparadoras (sin mayúsculas, tildes ni signos, palabras enteras), sale el texto guardado tal cual por `deliverMessage`, sin clasificador ni redactor. Se mira después del doble interruptor, la ventana de 24 h, los topes y el modo («off» descarta; «borrador» lo deja como borrador listo para mandar). Una sola vez por chat: si ya tiene `metadata.evento`, sigue el camino normal.
+- **Marca:** `conversations.metadata.evento = "2026-12-18"` y la etiqueta de contacto «Evento 18/12» (se crea si no existe). Las dos salen de constantes en `event-reply.ts`; para otro evento hay que cambiarlas.
+- **Pantalla:** Configuración → Agente WhatsApp → tarjeta «Respuesta fija de evento», debajo del formulario del agente (casilla «Prendida», frases una por renglón, texto). Sin guardar = apagada, con las frases «quiero agendarme» y «evento del 18/12» y el texto del CEO precargados. Prenderla escribe a terceros: necesita el OK del CEO.
+- La respuesta fija cuenta como mensaje del bot: si las primeras respuestas están en «toda conversación nueva», el guion sigue desde el paso 2.
 
 ## Cambios del 16/12 (T-20261216-2151: pausa a mano y avisos repetidos)
 Cierra los 2 riesgos de T-20261216-1527. Sin migración: usa `conversations.metadata`.
