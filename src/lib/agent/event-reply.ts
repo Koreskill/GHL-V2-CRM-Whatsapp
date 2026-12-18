@@ -58,11 +58,11 @@ export function matchesEventReply(text: string, frases: string[]): boolean {
 }
 
 /**
- * Ruleta de la landing del evento: el mensaje trae «en la ruleta me tocó: <premio>». Si trae uno de estos premios, la
- * respuesta fija es la felicitación con el cupón de ESE premio (imagen pública en la landing). Textos del CEO.
- * shortcut: los cupones viven en el borrador de la landing; cuando la landing pase a producción, cambiar CUPONES_URL.
+ * Ruleta de la landing del evento: el mensaje trae «Quiero info de Cowin y mi premio 🎁 <premio>» (o el texto anterior,
+ * «en la ruleta me tocó: <premio>»). Si trae uno de estos premios, la respuesta fija es la felicitación con el cupón de ESE
+ * premio (imagen pública en la landing). Textos del CEO.
  */
-export const CUPONES_URL = "https://borrador.koreskill.tech/cowin/cupones/";
+export const CUPONES_URL = "https://koreskill.tech/cowin/cupones/";
 export const PRIZE_REPLY = "¡Felicitaciones! 🎉 Mañana te contactamos con toda la info de Cowin";
 export const PRIZES = [
   { premio: "Un mes participando en Cowin", cupon: "cowin-cupon-1-mes-cowin.png" },
@@ -74,6 +74,6 @@ export const PRIZES = [
 /** El premio de la ruleta que trae el mensaje, o null. Sin la frase de la ruleta no cuenta (alguien que nombra un premio al pasar). */
 export function matchPrize(text: string): (typeof PRIZES)[number] | null {
   const msg = ` ${normalizeForMatch(text)} `;
-  if (!msg.includes(" en la ruleta me toco ")) return null;
+  if (!msg.includes(" en la ruleta me toco ") && !msg.includes(" mi premio ")) return null;
   return PRIZES.find((p) => msg.includes(` ${normalizeForMatch(p.premio)} `)) ?? null;
 }
