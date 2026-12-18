@@ -9,6 +9,7 @@ import { DEAL_STAGES } from "@/lib/pipeline";
 import { isPresetId } from "@/lib/pipeline-colors";
 import { parseReplyDelay } from "@/lib/agent/config";
 import { MAX_FIRST_STEPS, MAX_STEP_CHARS } from "@/lib/agent/first-replies";
+import { MAX_EVENT_PHRASES, MAX_EVENT_TEXT, normalizeForMatch } from "@/lib/agent/event-reply";
 import { TOOL_NAMES } from "@/lib/agent/tools";
 import { requireRole } from "@/lib/auth";
 import { approveAsExample, closeFeedback } from "@/lib/agent/feedback";
@@ -190,6 +191,32 @@ export async function saveSimilarSettings(formData: FormData) {
 
   revalidatePath("/configuracion");
   redirect("/configuracion?tab=global&saved=parecidas");
+}
+
+// Respuesta fija de evento (WhatsApp): interruptor, frases disparadoras y texto. Va en organizations.metadata.respuestaEvento.
+// Casilla sin marcar = apagada.
+export async function saveEventReply(formData: FormData) {
+  const session = await requireRole("admin");
+  if (!session) redirect("/");
+  const frases = String(formData.get("frases") ?? "")
+    .split(/\r?\n/)
+    .map((f) => f.trim().slice(0, 200))
+    .filter(Boolean)
+    .slice(0, MAX_EVENT_PHRASES);
+  const texto = String(formData.get("texto") ?? "").trim().slice(0, MAX_EVENT_TEXT);
+  const enabled = formData.get("enabled") === "on";
+  if (enabled && (!texto || !frases.some((f) => normalizeForMatch(f)))) {
+    redirect("/configuracion?tab=whatsapp&error=" + encodeURIComponent("Respuesta de evento: para prenderla escribí al menos una frase y el texto."));
+  }
+  const respuestaEvento = { enabled, frases, texto };
+
+  await getDb()
+    .update(organizations)
+    .set({ metadata: sql`coalesce(${organizations.metadata}, '{}'::jsonb) || ${JSON.stringify({ respuestaEvento })}::jsonb`, updatedAt: sql`now()` })
+    .where(eq(organizations.id, session.organizationId));
+
+  revalidatePath("/configuracion");
+  redirect("/configuracion?tab=whatsapp&saved=evento");
 }
 
 // Aviso de visitas al corredor: WhatsApp de respaldo (propiedades sin corredor) y plantilla de utilidad aprobada

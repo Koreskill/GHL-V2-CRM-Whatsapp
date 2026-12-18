@@ -22,7 +22,8 @@ import { DEFAULT_MODEL, DEFAULT_REPLY_DELAY_SECONDS, DEFAULT_SYSTEM_PROMPT, merg
 import { DEFAULT_FIRST_STEPS, MAX_FIRST_STEPS, MAX_STEP_CHARS, parseFirstReplies } from "@/lib/agent/first-replies";
 import { DEFAULT_TOOLS, TOOL_LABELS, TOOL_NAMES } from "@/lib/agent/tools";
 import { cn } from "@/lib/utils";
-import { saveAgentConfig, saveDerivationSettings, savePipelineColors, saveSimilarSettings } from "./actions";
+import { saveAgentConfig, saveDerivationSettings, saveEventReply, savePipelineColors, saveSimilarSettings } from "./actions";
+import { EVENT_LABEL, MAX_EVENT_TEXT, readEventReply } from "@/lib/agent/event-reply";
 import { readDerivationSettings, type DerivationSettings } from "@/lib/agent/triage/broker-handoff";
 import { SIMILARITY_KEYS, draftNeighborTable, loadOfferableCatalog, type SimilarityKey } from "@/lib/agent/triage/catalog-search";
 import { formatNeighborTable, readSimilarSettings } from "@/lib/agent/triage/similar";
@@ -472,7 +473,44 @@ export default async function ConfiguracionPage({ searchParams }: PageProps<"/co
         </Card>
       </form>
       {isGlobal && <SimilarSettingsCard orgId={orgId} saved={params.saved === "parecidas"} />}
+      {tab === "whatsapp" && <EventReplyCard orgId={orgId} saved={params.saved === "evento"} />}
     </>
+  );
+}
+
+// Respuesta fija de evento (organizations.metadata.respuestaEvento). Va fuera del formulario del agente.
+async function EventReplyCard({ orgId, saved }: { orgId: string; saved: boolean }) {
+  const settings = readEventReply((await getOrganization(orgId))?.metadata);
+  return (
+    <Card className="mt-5 p-6">
+      <p className="text-[15px] font-semibold text-ink">Respuesta fija de evento</p>
+      <p className="mb-5 text-[13px] text-muted">
+        Si un mensaje de WhatsApp trae todas las frases (sin importar mayúsculas, tildes ni signos), el agente contesta este
+        texto tal cual, una sola vez por chat, y marca el chat y al contacto con la etiqueta «{EVENT_LABEL}». Los mensajes
+        siguientes siguen el camino normal. Respeta el interruptor del agente, el de la IA del chat y el modo de respuesta.
+        {saved && <span className="ml-2 font-medium text-accent-green">Guardado.</span>}
+      </p>
+      <form action={saveEventReply} className="grid gap-5">
+        <label className="flex items-start gap-2.5 text-[13px]">
+          <input type="checkbox" name="enabled" defaultChecked={settings.enabled} className="mt-0.5" />
+          <span>
+            <span className="block font-medium text-ink">Prendida</span>
+            <span className="block text-[12px] text-muted">Prendida, le escribe sola a quien mande el mensaje del evento.</span>
+          </span>
+        </label>
+        <label className="flex flex-col gap-1 text-[12.5px] text-muted">
+          Frases que tiene que traer el mensaje (todas), una por renglón
+          <textarea name="frases" rows={3} defaultValue={settings.frases.join("\n")} className="w-full rounded-xl border border-line bg-field px-4 py-3 text-[13.5px] leading-relaxed text-ink focus:border-primary focus:outline-none" />
+        </label>
+        <label className="flex flex-col gap-1 text-[12.5px] text-muted">
+          Texto que se manda, palabra por palabra
+          <textarea name="texto" rows={3} maxLength={MAX_EVENT_TEXT} defaultValue={settings.texto} className="w-full rounded-xl border border-line bg-field px-4 py-3 text-[13.5px] leading-relaxed text-ink focus:border-primary focus:outline-none" />
+        </label>
+        <div>
+          <Button type="submit">Guardar respuesta de evento</Button>
+        </div>
+      </form>
+    </Card>
   );
 }
 
