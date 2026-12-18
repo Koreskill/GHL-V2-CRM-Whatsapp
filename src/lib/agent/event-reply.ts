@@ -67,10 +67,10 @@ export const CUPONES_URL = "https://koreskill.tech/cowin/cupones/";
 export const VIDEOS_URL = "https://koreskill.tech/cowin/videos/";
 export const PRIZE_REPLY = "¡Felicitaciones! 🎉 Mañana te contactamos con toda la info de Cowin";
 export const PRIZES = [
-  { premio: "Un mes participando en Cowin", cupon: "cowin-cupon-1-mes-cowin.png", video: "premio-1-mes-cowin.mp4" },
-  { premio: "Un mes de contenido con KoreSkill", cupon: "cowin-cupon-1-mes-contenido.png", video: "premio-1-mes-contenido.mp4" },
-  { premio: "Una implementación de sistema", cupon: "cowin-cupon-implementacion.png", video: "premio-implementacion.mp4" },
-  { premio: "Tres visitas por semana a la oficina de Cowin", cupon: "cowin-cupon-3-visitas.png", video: "premio-3-veces.mp4" },
+  { premio: "Un mes participando en Cowin", cupon: "cowin-cupon-1-mes-cowin.png", video: "premio-1-mes-cowin.mp4", tipo: "1 mes de Cowin", emoji: "📅" },
+  { premio: "Un mes de contenido con KoreSkill", cupon: "cowin-cupon-1-mes-contenido.png", video: "premio-1-mes-contenido.mp4", tipo: "1 mes de contenido", emoji: "🎬" },
+  { premio: "Una implementación de sistema", cupon: "cowin-cupon-implementacion.png", video: "premio-implementacion.mp4", tipo: "Implementación de sistema", emoji: "🤖" },
+  { premio: "Tres visitas por semana a la oficina de Cowin", cupon: "cowin-cupon-3-visitas.png", video: "premio-3-veces.mp4", tipo: "3 veces por semana", emoji: "🏢" },
 ] as const;
 
 /** El premio de la ruleta que trae el mensaje, o null. Sin la frase de la ruleta no cuenta (alguien que nombra un premio al pasar). */
@@ -78,4 +78,23 @@ export function matchPrize(text: string): (typeof PRIZES)[number] | null {
   const msg = ` ${normalizeForMatch(text)} `;
   if (!msg.includes(" en la ruleta me toco ") && !msg.includes(" mi premio ")) return null;
   return PRIZES.find((p) => msg.includes(` ${normalizeForMatch(p.premio)} `)) ?? null;
+}
+
+/**
+ * Aviso de ganadores: cada premio nuevo se avisa por WhatsApp al número de `organizations.metadata.avisoGanadores`
+ * (solo dígitos, con código de país). Clave aparte de `respuestaEvento` para que guardar la configuración no la borre.
+ */
+export function readPrizeAlert(metadata: unknown): string | null {
+  const raw = (metadata as Record<string, unknown> | null | undefined)?.avisoGanadores;
+  return typeof raw === "string" && /^\d{8,15}$/.test(raw) ? raw : null;
+}
+
+/** Etiqueta del contacto con su premio, para filtrar la bandeja por tipo. */
+export const prizeLabel = (prize: { tipo: string }) => `Premio: ${prize.tipo}`;
+
+/** Una línea por ganador: «🤖 Implementación de sistema · +549… · Nombre · 18/12 16:29» (hora de Argentina). */
+export function prizeAlertLine(prize: { tipo: string; emoji: string }, numero: string, nombre: string | null, at: Date): string {
+  const hora = new Intl.DateTimeFormat("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(at).replace(",", "");
+  const num = `+${numero.replace(/\D/g, "")}`;
+  return [`${prize.emoji} ${prize.tipo}`, num, nombre && nombre.replace(/\D/g, "") !== num.slice(1) ? nombre : null, hora].filter(Boolean).join(" · ");
 }
