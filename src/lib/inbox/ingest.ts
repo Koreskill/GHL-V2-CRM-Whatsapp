@@ -202,14 +202,15 @@ async function ingestMessage(db: Db, payload: WebhookMessageReceived | WebhookMe
       `);
       // Volvió por OTRO anuncio (o por uno, si antes había escrito sin anuncio): se guarda aparte en `ultimoAnuncio` (la
       // atribución del primer click no se pisa) y el bot busca esa propiedad. Si la IA estaba pausada en el hilo, se
-      // vuelve a prender para que le conteste. No se prende en un hilo desactivado (delegado o cerrado a mano) ni si
-      // hubo un reclamo en las últimas 24 h (ruta `derivar_reclamo`, que también cubre los temas delicados).
+      // vuelve a prender para que le conteste. No se prende en un hilo desactivado (delegado o cerrado a mano), si una
+      // persona la pausó a mano (`pausaManual`, lo pone setConversationAi) ni si hubo un reclamo en las últimas 24 h
+      // (ruta `derivar_reclamo`, que también cubre los temas delicados). El anuncio nuevo se guarda igual.
       const adKey = adIdentity(attribution);
       if (before && adKey && adKey !== before.key) {
         await db.execute(sql`
           update conversations set
             metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('ultimoAnuncio', ${JSON.stringify(attribution)}::jsonb),
-            ai_enabled = ai_enabled or (status = 'activa' and not exists (
+            ai_enabled = ai_enabled or (status = 'activa' and metadata->'pausaManual' is null and not exists (
               select 1 from message_triage t
               where t.conversation_id = ${conversationId} and t.organization_id = ${organizationId}
                 and t.route = 'derivar_reclamo' and t.created_at > now() - interval '24 hours'
