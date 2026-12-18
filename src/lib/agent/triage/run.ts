@@ -4,6 +4,7 @@ import {
   agentConfigs,
   contactLabelLinks,
   contactLabels,
+  contacts,
   conversations,
   deals,
   messages,
@@ -23,7 +24,7 @@ import { computeWindow } from "@/lib/inbox/window";
 import { clearAgentTyping, setAgentTyping } from "@/lib/inbox/typing";
 import { safeError } from "@/lib/safe-error";
 import { resolveAgentConfig } from "../config";
-import { CUPONES_URL, VIDEOS_URL, EVENT_LABEL, EVENT_MARK, PRIZE_REPLY, matchPrize, matchesEventReply, readEventReply } from "../event-reply";
+import { CUPONES_URL, VIDEOS_URL, EVENT_LABEL, EVENT_MARK, PRIZE_REPLY, matchPrize, matchesEventReply, prizeAlertLine, prizeLabel, readEventReply, readPrizeAlert } from "../event-reply";
 import { composeReply, DEFAULT_DECISION_MODEL, type ComposeResult } from "./compose";
 import { isUnsupportedMessage, planIncoming, UNSUPPORTED_REPLY, unusableAck, unusableReason, type IncomingPlan } from "./incoming";
 import { markPropertyShown } from "./tags";
@@ -463,7 +464,9 @@ async function answerEventReply(input: {
   text: string;
   autoReply: Policy["autoReply"];
   /** Premio de la ruleta: sale el cupón como imagen y el chat queda marcado con el premio. */
-  prize?: { premio: string; cupon: string; video: string };
+  prize?: { premio: string; cupon: string; video: string; tipo: string; emoji: string };
+  /** Número del CEO que recibe el aviso de cada ganador (avisoGanadores), o null. */
+  aviso?: string | null;
 }): Promise<TriageResult> {
   const { conv, triageId, triggerId, text, prize } = input;
   const db = getDb();
@@ -474,14 +477,31 @@ async function answerEventReply(input: {
     .catch(() => {});
   if (conv.contactId) {
     const contactId = conv.contactId;
-    await (async () => {
-      await db.insert(contactLabels).values({ organizationId: conv.organizationId, name: EVENT_LABEL, color: "purple" }).onConflictDoNothing();
-      const [label] = await db
-        .select({ id: contactLabels.id })
-        .from(contactLabels)
-        .where(and(eq(contactLabels.organizationId, conv.organizationId), eq(contactLabels.name, EVENT_LABEL)));
-      if (label) await db.insert(contactLabelLinks).values({ organizationId: conv.organizationId, labelId: label.id, contactId }).onConflictDoNothing();
-    })().catch(() => {});
+    for (const name of prize ? [EVENT_LABEL, prizeLabel(prize)] : [EVENT_LABEL]) {
+      await (async () => {
+        await db.insert(contactLabels).values({ organizationId: conv.organizationId, name, color: "purple" }).onConflictDoNothing();
+        const [label] = await db
+          .select({ id: contactLabels.id })
+          .from(contactLabels)
+          .where(and(eq(contactLabels.organizationId, conv.organizationId), eq(contactLabels.name, name)));
+        if (label) await db.insert(contactLabelLinks).values({ organizationId: conv.organizationId, labelId: label.id, contactId }).onConflictDoNothing();
+      })().catch(() => {});
+    }
+  }
+  // Aviso al CEO: una línea por ganador a su propio chat con este WhatsApp. Nunca al participante.
+  let avisoError: string | null = null;
+  if (prize && input.aviso) {
+    const [ceoConv] = await db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(and(eq(conversations.organizationId, conv.organizationId), eq(conversations.accountId, conv.accountId), eq(conversations.externalId, input.aviso)))
+      .orderBy(desc(conversations.lastInboundAt))
+      .limit(1);
+    const [contact] = conv.contactId ? await db.select({ name: contacts.name }).from(contacts).where(eq(contacts.id, conv.contactId)) : [];
+    const aviso = ceoConv
+      ? await deliverMessage(ceoConv.id, { text: prizeAlertLine(prize, conv.externalId, contact?.name ?? null, new Date()), source: "agent", organizationId: conv.organizationId, idempotencyKey: `aviso:${triggerId}` })
+      : { ok: false as const, error: "no hay chat del número de aviso" };
+    if (!aviso.ok) avisoError = `Aviso al CEO: ${aviso.error}`;
   }
 
   const record = {
@@ -490,7 +510,7 @@ async function answerEventReply(input: {
     suggestedCrmUpdates: { _origen: "respuesta_evento", ...(prize ? { premioRuleta: prize.premio } : {}) },
   };
   if (input.autoReply !== "auto") {
-    await finish(triageId, { ...record, status: "borrador", error: null });
+    await finish(triageId, { ...record, status: "borrador", error: avisoError });
     return { status: "borrador", triageId };
   }
   const sent = await deliverMessage(conv.id, {
@@ -508,7 +528,7 @@ async function answerEventReply(input: {
   const video = prize
     ? await deliverMessage(conv.id, { text: "", source: "agent", organizationId: conv.organizationId, idempotencyKey: `evento:${triggerId}:video`, videoUrl: VIDEOS_URL + prize.video })
     : null;
-  await finish(triageId, { ...record, status: "enviado", sentMessageId: sent.message.id, error: video && !video.ok ? `Video del premio: ${video.error}` : null });
+  await finish(triageId, { ...record, status: "enviado", sentMessageId: sent.message.id, error: [video && !video.ok ? `Video del premio: ${video.error}` : null, avisoError].filter(Boolean).join(" · ") || null });
   return { status: "enviado", triageId };
 }
 
@@ -622,7 +642,7 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
       // Ruleta: felicitación + cupón del premio, una vez por chat (aunque ya haya escrito antes por el evento).
       const prize = caption && eventReply.enabled && !conv.metadata?.premioRuleta ? matchPrize(caption) : null;
       if (prize) {
-        return await answerEventReply({ conv, triageId, triggerId: trigger.id, text: PRIZE_REPLY, autoReply: policy.autoReply, prize });
+        return await answerEventReply({ conv, triageId, triggerId: trigger.id, text: PRIZE_REPLY, autoReply: policy.autoReply, prize, aviso: readPrizeAlert(org?.metadata) });
       }
       if (caption && !conv.metadata?.evento && eventReply.enabled && matchesEventReply(caption, eventReply.frases)) {
         return await answerEventReply({ conv, triageId, triggerId: trigger.id, text: eventReply.texto, autoReply: policy.autoReply });

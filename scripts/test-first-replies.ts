@@ -15,7 +15,7 @@ import {
   type FirstRepliesConfig,
 } from "../src/lib/agent/first-replies";
 import { httpsUrl, originLabel, readAttribution } from "../src/lib/inbox/attribution";
-import { matchesEventReply, matchPrize, readEventReply } from "../src/lib/agent/event-reply";
+import { matchesEventReply, matchPrize, prizeAlertLine, prizeLabel, readEventReply, readPrizeAlert } from "../src/lib/agent/event-reply";
 
 // Origen del anuncio y guion de primeras respuestas: lógica pura, sin base ni modelos.
 
@@ -209,6 +209,15 @@ import { matchesEventReply, matchPrize, readEventReply } from "../src/lib/agent/
     ["Hola � Quiero info de Cowin y mi premio � Tres visitas por semana a la oficina de Cowin", "cowin-cupon-3-visitas.png"],
   ]) assert.equal(matchPrize(texto)?.cupon, cupon, `mensaje corto: ${texto}`);
   assert.equal(matchPrize("Hola, quiero info de Cowin"), null, "sin premio no hay cupón");
+  // Aviso de ganadores al CEO.
+  assert.equal(readPrizeAlert({ avisoGanadores: "5493416043867" }), "5493416043867", "número de aviso");
+  assert.equal(readPrizeAlert({ avisoGanadores: "+54 341" }), null, "solo dígitos");
+  assert.equal(readPrizeAlert({}), null, "sin aviso");
+  const impl = matchPrize(ruleta)!;
+  assert.equal(prizeLabel(impl), "Premio: Implementación de sistema", "etiqueta por tipo");
+  const at = new Date("2026-12-18T19:29:47Z");
+  assert.equal(prizeAlertLine(impl, "5493416043867", "Benja Cortes", at), "🤖 Implementación de sistema · +5493416043867 · Benja Cortes · 18/12 16:29", "línea del aviso");
+  assert.equal(prizeAlertLine(impl, "5493416043867", "5493416043867", at), "🤖 Implementación de sistema · +5493416043867 · 18/12 16:29", "sin nombre repetido");
 }
 
 console.log("test-first-replies: OK");
