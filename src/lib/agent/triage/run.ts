@@ -600,11 +600,16 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
     }
 
     // Mensaje pre-escrito de la landing del evento: texto fijo, sin clasificador ni redactor, una vez por chat.
-    if (conv.channel === "whatsapp" && caption && !conv.metadata?.evento) {
+    if (conv.channel === "whatsapp") {
       const [org] = await db.select({ metadata: organizations.metadata }).from(organizations).where(eq(organizations.id, conv.organizationId));
       const eventReply = readEventReply(org?.metadata);
-      if (eventReply.enabled && matchesEventReply(caption, eventReply.frases)) {
+      if (caption && !conv.metadata?.evento && eventReply.enabled && matchesEventReply(caption, eventReply.frases)) {
         return await answerEventReply({ conv, triageId, triggerId: trigger.id, text: eventReply.texto, autoReply: policy.autoReply });
+      }
+      // «Solo evento»: nada sobre propiedades sale solo; lo ve una persona en la campanita.
+      if (eventReply.soloEvento) {
+        await finish(triageId, { status: "derivado", error: null, routeReason: "Respuestas sobre propiedades pausadas (solo evento): lo contesta una persona" });
+        return { status: "derivado", triageId };
       }
     }
 

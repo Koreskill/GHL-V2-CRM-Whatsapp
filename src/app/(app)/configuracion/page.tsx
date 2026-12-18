@@ -498,6 +498,16 @@ async function EventReplyCard({ orgId, saved }: { orgId: string; saved: boolean 
             <span className="block text-[12px] text-muted">Prendida, le escribe sola a quien mande el mensaje del evento.</span>
           </span>
         </label>
+        <label className="flex items-start gap-2.5 text-[13px]">
+          <input type="checkbox" name="soloEvento" defaultChecked={settings.soloEvento} className="mt-0.5" />
+          <span>
+            <span className="block font-medium text-ink">Solo evento: pausar las respuestas sobre propiedades</span>
+            <span className="block text-[12px] text-muted">
+              En WhatsApp el agente solo manda esta respuesta fija. Todo lo demás (búsquedas, calificación, derivación a
+              corredores, parecidas) no se contesta solo: queda en la campanita para una persona. Destildar lo vuelve a la normalidad.
+            </span>
+          </span>
+        </label>
         <label className="flex flex-col gap-1 text-[12.5px] text-muted">
           Frases que tiene que traer el mensaje (todas), una por renglón
           <textarea name="frases" rows={3} defaultValue={settings.frases.join("\n")} className="w-full rounded-xl border border-line bg-field px-4 py-3 text-[13.5px] leading-relaxed text-ink focus:border-primary focus:outline-none" />
