@@ -14,10 +14,15 @@ export const MAX_EVENT_TEXT = 1000;
 export const EVENT_MARK = "2026-12-18";
 export const EVENT_LABEL = "Evento 18/12";
 
-export type EventReplyConfig = { enabled: boolean; frases: string[]; texto: string };
+/**
+ * `soloEvento`: el bot solo manda la respuesta fija; todo lo demás (propiedades, calificación, derivaciones, parecidas)
+ * queda en la campanita para una persona. Pausa reversible, no borra nada.
+ */
+export type EventReplyConfig = { enabled: boolean; frases: string[]; texto: string; soloEvento: boolean };
 
 export const DEFAULT_EVENT_REPLY: EventReplyConfig = {
   enabled: false,
+  soloEvento: false,
   frases: ["quiero agendarme", "evento del 18/12"],
   texto: "Excelente, mañana te vamos a mandar un PDF y un videíto de cómo trabajamos en Cowin",
 };
@@ -31,7 +36,7 @@ export function readEventReply(metadata: unknown): EventReplyConfig {
     ? r.frases.filter((f): f is string => typeof f === "string").map((f) => f.trim()).filter(Boolean).slice(0, MAX_EVENT_PHRASES)
     : [];
   const texto = typeof r.texto === "string" ? r.texto.trim().slice(0, MAX_EVENT_TEXT) : "";
-  return { enabled: r.enabled === true && frases.length > 0 && texto.length > 0, frases, texto };
+  return { enabled: r.enabled === true && frases.length > 0 && texto.length > 0, frases, texto, soloEvento: r.soloEvento === true };
 }
 
 /** Minúsculas, sin tildes y sin signos: «Evento del 18/12.» → «evento del 18 12». */

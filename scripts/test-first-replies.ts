@@ -15,6 +15,7 @@ import {
   type FirstRepliesConfig,
 } from "../src/lib/agent/first-replies";
 import { httpsUrl, originLabel, readAttribution } from "../src/lib/inbox/attribution";
+import { readEventReply } from "../src/lib/agent/event-reply";
 
 // Origen del anuncio y guion de primeras respuestas: lógica pura, sin base ni modelos.
 
@@ -185,6 +186,14 @@ import { httpsUrl, originLabel, readAttribution } from "../src/lib/inbox/attribu
   assert.equal(mergeAgentConfig(row("whatsapp", chOff), row("global", on)).firstReplies, null, "apagarlo en el canal lo apaga aunque General esté activo");
   assert.equal(mergeAgentConfig(row("whatsapp", null), row("global", null)).firstReplies, null, "sin guion en ningún lado");
   assert.equal(mergeAgentConfig(undefined, undefined).firstReplies, null);
+}
+
+// ─── Respuesta fija de evento: interruptor «solo evento» ───────────────────────
+{
+  assert.equal(readEventReply(null).soloEvento, false, "nace apagado");
+  assert.equal(readEventReply({ respuestaEvento: { enabled: true, frases: ["a"], texto: "b" } }).soloEvento, false, "lo guardado antes sigue sin pausar");
+  assert.equal(readEventReply({ respuestaEvento: { enabled: false, frases: [], texto: "", soloEvento: true } }).soloEvento, true, "pausa aunque la respuesta fija esté apagada");
+  assert.equal(readEventReply({ respuestaEvento: { soloEvento: "true" } }).soloEvento, false, "solo true literal");
 }
 
 console.log("test-first-replies: OK");

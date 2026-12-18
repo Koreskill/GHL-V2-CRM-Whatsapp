@@ -208,7 +208,7 @@ export async function saveEventReply(formData: FormData) {
   if (enabled && (!texto || !frases.some((f) => normalizeForMatch(f)))) {
     redirect("/configuracion?tab=whatsapp&error=" + encodeURIComponent("Respuesta de evento: para prenderla escribí al menos una frase y el texto."));
   }
-  const respuestaEvento = { enabled, frases, texto };
+  const respuestaEvento = { enabled, frases, texto, soloEvento: formData.get("soloEvento") === "on" };
 
   await getDb()
     .update(organizations)
