@@ -23,7 +23,7 @@ import { computeWindow } from "@/lib/inbox/window";
 import { clearAgentTyping, setAgentTyping } from "@/lib/inbox/typing";
 import { safeError } from "@/lib/safe-error";
 import { resolveAgentConfig } from "../config";
-import { CUPONES_URL, EVENT_LABEL, EVENT_MARK, PRIZE_REPLY, matchPrize, matchesEventReply, readEventReply } from "../event-reply";
+import { CUPONES_URL, VIDEOS_URL, EVENT_LABEL, EVENT_MARK, PRIZE_REPLY, matchPrize, matchesEventReply, readEventReply } from "../event-reply";
 import { composeReply, DEFAULT_DECISION_MODEL, type ComposeResult } from "./compose";
 import { isUnsupportedMessage, planIncoming, UNSUPPORTED_REPLY, unusableAck, unusableReason, type IncomingPlan } from "./incoming";
 import { markPropertyShown } from "./tags";
@@ -463,7 +463,7 @@ async function answerEventReply(input: {
   text: string;
   autoReply: Policy["autoReply"];
   /** Premio de la ruleta: sale el cupón como imagen y el chat queda marcado con el premio. */
-  prize?: { premio: string; cupon: string };
+  prize?: { premio: string; cupon: string; video: string };
 }): Promise<TriageResult> {
   const { conv, triageId, triggerId, text, prize } = input;
   const db = getDb();
@@ -504,7 +504,11 @@ async function answerEventReply(input: {
     await finish(triageId, { ...record, status: "borrador", error: sent.error });
     return { status: "borrador", triageId };
   }
-  await finish(triageId, { ...record, status: "enviado", sentMessageId: sent.message.id, error: null });
+  // Después del cupón, el video del premio. Si falla, la felicitación ya salió: queda anotado.
+  const video = prize
+    ? await deliverMessage(conv.id, { text: "", source: "agent", organizationId: conv.organizationId, idempotencyKey: `evento:${triggerId}:video`, videoUrl: VIDEOS_URL + prize.video })
+    : null;
+  await finish(triageId, { ...record, status: "enviado", sentMessageId: sent.message.id, error: video && !video.ok ? `Video del premio: ${video.error}` : null });
   return { status: "enviado", triageId };
 }
 

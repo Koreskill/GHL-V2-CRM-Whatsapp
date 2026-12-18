@@ -63,12 +63,14 @@ export function matchesEventReply(text: string, frases: string[]): boolean {
  * premio (imagen pública en la landing). Textos del CEO.
  */
 export const CUPONES_URL = "https://koreskill.tech/cowin/cupones/";
+/** Video de cada premio (aprobado por el CEO): sale después del cupón, sin texto. */
+export const VIDEOS_URL = "https://koreskill.tech/cowin/videos/";
 export const PRIZE_REPLY = "¡Felicitaciones! 🎉 Mañana te contactamos con toda la info de Cowin";
 export const PRIZES = [
-  { premio: "Un mes participando en Cowin", cupon: "cowin-cupon-1-mes-cowin.png" },
-  { premio: "Un mes de contenido con KoreSkill", cupon: "cowin-cupon-1-mes-contenido.png" },
-  { premio: "Una implementación de sistema", cupon: "cowin-cupon-implementacion.png" },
-  { premio: "Tres visitas por semana a la oficina de Cowin", cupon: "cowin-cupon-3-visitas.png" },
+  { premio: "Un mes participando en Cowin", cupon: "cowin-cupon-1-mes-cowin.png", video: "premio-1-mes-cowin.mp4" },
+  { premio: "Un mes de contenido con KoreSkill", cupon: "cowin-cupon-1-mes-contenido.png", video: "premio-1-mes-contenido.mp4" },
+  { premio: "Una implementación de sistema", cupon: "cowin-cupon-implementacion.png", video: "premio-implementacion.mp4" },
+  { premio: "Tres visitas por semana a la oficina de Cowin", cupon: "cowin-cupon-3-visitas.png", video: "premio-3-veces.mp4" },
 ] as const;
 
 /** El premio de la ruleta que trae el mensaje, o null. Sin la frase de la ruleta no cuenta (alguien que nombra un premio al pasar). */
