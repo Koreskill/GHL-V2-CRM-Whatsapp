@@ -201,6 +201,14 @@ import { matchesEventReply, matchPrize, readEventReply } from "../src/lib/agent/
   assert.equal(matchPrize("Hola Cowin, quiero agendarme. Los conocí en el evento del 18/12."), null, "sin ruleta no hay premio");
   assert.equal(matchPrize("me interesa una implementación de sistema"), null, "nombrar un premio no alcanza");
   assert.equal(matchPrize("En la ruleta me tocó: un auto"), null, "premio que no existe");
+  for (const [texto, cupon] of [
+    ["Hola 👋 Quiero info de Cowin y mi premio 🎁 Una implementación de sistema", "cowin-cupon-implementacion.png"],
+    ["Hola 👋 Quiero info de Cowin y mi premio 🎁 Un mes participando en Cowin", "cowin-cupon-1-mes-cowin.png"],
+    ["Hola 👋 Quiero info de Cowin y mi premio 🎁 Un mes de contenido con KoreSkill", "cowin-cupon-1-mes-contenido.png"],
+    ["Hola 👋 Quiero info de Cowin y mi premio 🎁 Tres visitas por semana a la oficina de Cowin", "cowin-cupon-3-visitas.png"],
+    ["Hola � Quiero info de Cowin y mi premio � Tres visitas por semana a la oficina de Cowin", "cowin-cupon-3-visitas.png"],
+  ]) assert.equal(matchPrize(texto)?.cupon, cupon, `mensaje corto: ${texto}`);
+  assert.equal(matchPrize("Hola, quiero info de Cowin"), null, "sin premio no hay cupón");
 }
 
 console.log("test-first-replies: OK");
