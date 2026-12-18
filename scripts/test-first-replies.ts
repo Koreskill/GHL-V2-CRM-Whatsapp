@@ -15,7 +15,7 @@ import {
   type FirstRepliesConfig,
 } from "../src/lib/agent/first-replies";
 import { httpsUrl, originLabel, readAttribution } from "../src/lib/inbox/attribution";
-import { readEventReply } from "../src/lib/agent/event-reply";
+import { matchesEventReply, matchPrize, readEventReply } from "../src/lib/agent/event-reply";
 
 // Origen del anuncio y guion de primeras respuestas: lógica pura, sin base ni modelos.
 
@@ -194,6 +194,13 @@ import { readEventReply } from "../src/lib/agent/event-reply";
   assert.equal(readEventReply({ respuestaEvento: { enabled: true, frases: ["a"], texto: "b" } }).soloEvento, false, "lo guardado antes sigue sin pausar");
   assert.equal(readEventReply({ respuestaEvento: { enabled: false, frases: [], texto: "", soloEvento: true } }).soloEvento, true, "pausa aunque la respuesta fija esté apagada");
   assert.equal(readEventReply({ respuestaEvento: { soloEvento: "true" } }).soloEvento, false, "solo true literal");
+  // Ruleta: el mensaje que arma la landing (con emojis) trae el premio y sigue siendo del evento.
+  const ruleta = "Hola Cowin 👋 Quiero agendarme. Los conocí en el evento del 18/12 🎉 En la ruleta me tocó: 🎁 Una implementación de sistema";
+  assert.equal(matchPrize(ruleta)?.cupon, "cowin-cupon-implementacion.png", "detecta el premio");
+  assert.ok(matchesEventReply(ruleta, ["quiero agendarme", "evento del 18/12"]), "sigue disparando el evento");
+  assert.equal(matchPrize("Hola Cowin, quiero agendarme. Los conocí en el evento del 18/12."), null, "sin ruleta no hay premio");
+  assert.equal(matchPrize("me interesa una implementación de sistema"), null, "nombrar un premio no alcanza");
+  assert.equal(matchPrize("En la ruleta me tocó: un auto"), null, "premio que no existe");
 }
 
 console.log("test-first-replies: OK");

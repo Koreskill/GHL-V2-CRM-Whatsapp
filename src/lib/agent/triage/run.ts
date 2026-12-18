@@ -23,7 +23,7 @@ import { computeWindow } from "@/lib/inbox/window";
 import { clearAgentTyping, setAgentTyping } from "@/lib/inbox/typing";
 import { safeError } from "@/lib/safe-error";
 import { resolveAgentConfig } from "../config";
-import { EVENT_LABEL, EVENT_MARK, matchesEventReply, readEventReply } from "../event-reply";
+import { CUPONES_URL, EVENT_LABEL, EVENT_MARK, PRIZE_REPLY, matchPrize, matchesEventReply, readEventReply } from "../event-reply";
 import { composeReply, DEFAULT_DECISION_MODEL, type ComposeResult } from "./compose";
 import { isUnsupportedMessage, planIncoming, UNSUPPORTED_REPLY, unusableAck, unusableReason, type IncomingPlan } from "./incoming";
 import { markPropertyShown } from "./tags";
@@ -462,12 +462,14 @@ async function answerEventReply(input: {
   triggerId: string;
   text: string;
   autoReply: Policy["autoReply"];
+  /** Premio de la ruleta: sale el cupón como imagen y el chat queda marcado con el premio. */
+  prize?: { premio: string; cupon: string };
 }): Promise<TriageResult> {
-  const { conv, triageId, triggerId, text } = input;
+  const { conv, triageId, triggerId, text, prize } = input;
   const db = getDb();
   await db
     .update(conversations)
-    .set({ metadata: sql`coalesce(${conversations.metadata}, '{}'::jsonb) || ${JSON.stringify({ evento: EVENT_MARK })}::jsonb` })
+    .set({ metadata: sql`coalesce(${conversations.metadata}, '{}'::jsonb) || ${JSON.stringify({ evento: EVENT_MARK, ...(prize ? { premioRuleta: prize.premio } : {}) })}::jsonb` })
     .where(and(eq(conversations.id, conv.id), eq(conversations.organizationId, conv.organizationId)))
     .catch(() => {});
   if (conv.contactId) {
@@ -482,12 +484,22 @@ async function answerEventReply(input: {
     })().catch(() => {});
   }
 
-  const record = { draftText: text, routeReason: `Respuesta fija del ${EVENT_LABEL.toLowerCase()}`, suggestedCrmUpdates: { _origen: "respuesta_evento" } };
+  const record = {
+    draftText: text,
+    routeReason: prize ? `Ruleta del ${EVENT_LABEL.toLowerCase()}: ganó «${prize.premio}» (sale con su cupón)` : `Respuesta fija del ${EVENT_LABEL.toLowerCase()}`,
+    suggestedCrmUpdates: { _origen: "respuesta_evento", ...(prize ? { premioRuleta: prize.premio } : {}) },
+  };
   if (input.autoReply !== "auto") {
     await finish(triageId, { ...record, status: "borrador", error: null });
     return { status: "borrador", triageId };
   }
-  const sent = await deliverMessage(conv.id, { text, source: "agent", organizationId: conv.organizationId, idempotencyKey: `evento:${triggerId}` });
+  const sent = await deliverMessage(conv.id, {
+    text,
+    source: "agent",
+    organizationId: conv.organizationId,
+    idempotencyKey: `evento:${triggerId}`,
+    ...(prize ? { imageUrl: CUPONES_URL + prize.cupon } : {}),
+  });
   if (!sent.ok) {
     await finish(triageId, { ...record, status: "borrador", error: sent.error });
     return { status: "borrador", triageId };
@@ -603,6 +615,11 @@ export async function triageIncomingMessage(conversationId: string, opts: { trig
     if (conv.channel === "whatsapp") {
       const [org] = await db.select({ metadata: organizations.metadata }).from(organizations).where(eq(organizations.id, conv.organizationId));
       const eventReply = readEventReply(org?.metadata);
+      // Ruleta: felicitación + cupón del premio, una vez por chat (aunque ya haya escrito antes por el evento).
+      const prize = caption && eventReply.enabled && !conv.metadata?.premioRuleta ? matchPrize(caption) : null;
+      if (prize) {
+        return await answerEventReply({ conv, triageId, triggerId: trigger.id, text: PRIZE_REPLY, autoReply: policy.autoReply, prize });
+      }
       if (caption && !conv.metadata?.evento && eventReply.enabled && matchesEventReply(caption, eventReply.frases)) {
         return await answerEventReply({ conv, triageId, triggerId: trigger.id, text: eventReply.texto, autoReply: policy.autoReply });
       }
