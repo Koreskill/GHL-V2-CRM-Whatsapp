@@ -44,9 +44,12 @@ export async function deliverMessage(
     idempotencyKey?: string;
     /** Imagen pública (https) que sale con el texto como pie. Solo con texto, no con plantilla. */
     imageUrl?: string;
+    /** Video público (https). Como la imagen: solo con texto, que puede ir vacío. */
+    videoUrl?: string;
   } & ({ text: string; template?: undefined } | { template: TemplateInput; text?: undefined }),
 ): Promise<DeliverResult> {
   const db = getDb();
+  const media = input.imageUrl ? { type: "image" as const, url: input.imageUrl } : input.videoUrl ? { type: "video" as const, url: input.videoUrl } : null;
   const [conv] = await db.select().from(conversations).where(eq(conversations.id, conversationId));
   if (!conv) return { ok: false, code: "not_found", error: "Conversación inexistente" };
   // Guard de tenant: TODO llamador pasa su organizationId; ninguno puede escribir en otra inmobiliaria.
@@ -116,7 +119,7 @@ export async function deliverMessage(
     };
   } else {
     text = input.text.trim();
-    if (!text) return { ok: false, code: "empty", error: "El mensaje está vacío" };
+    if (!text && !media) return { ok: false, code: "empty", error: "El mensaje está vacío" };
   }
 
   // El agente IA nunca usa HUMAN_AGENT: Meta lo reserva para personas.
@@ -134,7 +137,7 @@ export async function deliverMessage(
     ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
     ...(input.template ? { template: input.template } : {}),
     // Mismo formato que un adjunto entrante, así la bandeja muestra la imagen.
-    ...(input.imageUrl && !templatePayload ? { attachments: [{ type: "image", url: input.imageUrl }] } : {}),
+    ...(media && !templatePayload ? { attachments: [media] } : {}),
   };
   const [pending] = reuseId
     ? await db
@@ -150,7 +153,7 @@ export async function deliverMessage(
           channel: conv.channel,
           provider: conv.provider,
           direction: "outbound",
-          type: templatePayload ? "template" : input.imageUrl ? "image" : "text",
+          type: templatePayload ? "template" : (media?.type ?? "text"),
           body: text,
           status: "pending",
           rawPayload: payloadBase,
@@ -159,7 +162,7 @@ export async function deliverMessage(
 
   const body: SendMessageBody = templatePayload
     ? { accountId: conv.accountId, template: templatePayload }
-    : { accountId: conv.accountId, message: text, ...(input.imageUrl ? { attachmentUrl: input.imageUrl, attachmentType: "image" as const } : {}) };
+    : { accountId: conv.accountId, ...(text ? { message: text } : {}), ...(media ? { attachmentUrl: media.url, attachmentType: media.type } : {}) };
   if (!templatePayload && window.state === "human_agent") {
     body.messagingType = "MESSAGE_TAG";
     body.messageTag = "HUMAN_AGENT";
