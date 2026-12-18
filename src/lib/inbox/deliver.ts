@@ -42,6 +42,8 @@ export async function deliverMessage(
      * la misma Idempotency-Key, que Zernio conserva 24 h y responde sin volver a mandar.
      */
     idempotencyKey?: string;
+    /** Imagen pública (https) que sale con el texto como pie. Solo con texto, no con plantilla. */
+    imageUrl?: string;
   } & ({ text: string; template?: undefined } | { template: TemplateInput; text?: undefined }),
 ): Promise<DeliverResult> {
   const db = getDb();
@@ -131,6 +133,8 @@ export async function deliverMessage(
     source: input.source,
     ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
     ...(input.template ? { template: input.template } : {}),
+    // Mismo formato que un adjunto entrante, así la bandeja muestra la imagen.
+    ...(input.imageUrl && !templatePayload ? { attachments: [{ type: "image", url: input.imageUrl }] } : {}),
   };
   const [pending] = reuseId
     ? await db
@@ -146,7 +150,7 @@ export async function deliverMessage(
           channel: conv.channel,
           provider: conv.provider,
           direction: "outbound",
-          type: templatePayload ? "template" : "text",
+          type: templatePayload ? "template" : input.imageUrl ? "image" : "text",
           body: text,
           status: "pending",
           rawPayload: payloadBase,
@@ -155,7 +159,7 @@ export async function deliverMessage(
 
   const body: SendMessageBody = templatePayload
     ? { accountId: conv.accountId, template: templatePayload }
-    : { accountId: conv.accountId, message: text };
+    : { accountId: conv.accountId, message: text, ...(input.imageUrl ? { attachmentUrl: input.imageUrl, attachmentType: "image" as const } : {}) };
   if (!templatePayload && window.state === "human_agent") {
     body.messagingType = "MESSAGE_TAG";
     body.messageTag = "HUMAN_AGENT";
